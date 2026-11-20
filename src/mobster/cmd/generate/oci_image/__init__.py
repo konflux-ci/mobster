@@ -232,8 +232,10 @@ class GenerateOciImageCommand(GenerateCommandWithOutputTypeSelector):
         builder_ctx_sbom = deepcopy(parent_contextualized_sbom)
         index = DocumentIndexOCI(builder_ctx_sbom)
 
-        builder = Contextualizer()
-        contextual_sbom = builder.contextualize(index, builder_metadata)
+        contextualizer = Contextualizer(
+            parent_index=DocumentIndexOCI.empty(), builder_metadata=builder_metadata
+        )
+        contextual_sbom = contextualizer.contextualize(index)
         LOGGER.debug("Builder content contextualization complete.")
         return contextual_sbom
 

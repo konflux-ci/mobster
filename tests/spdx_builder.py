@@ -73,8 +73,17 @@ class SPDXPackageBuilder:
         )
         return self
 
+    def generated_by_hermeto_annotation(self) -> "SPDXPackageBuilder":
+        self._annotations.append(KonfluxAnnotationManager.generated_by_hermeto(""))
+        return self
+
     def is_base_image_annotation(self) -> "SPDXPackageBuilder":
         self._annotations.append(KonfluxAnnotationManager.base_image(""))
+        return self
+
+    def is_ancestor_image_annotation(self) -> "SPDXPackageBuilder":
+        """Mark the package as an ancestor image of the component image."""
+        self._annotations.append(KonfluxAnnotationManager.ancestor_image(""))
         return self
 
     def is_builder_image_for_stage_annotation(self, stage: int) -> "SPDXPackageBuilder":
