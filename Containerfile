@@ -1,0 +1,70 @@
+FROM quay.io/konflux-ci/task-runner@sha256:ab7440e1101af1ff0418e16badede2f1590664d3189099030bf3f782371bd9da AS golang
+FROM registry.access.redhat.com/ubi9/python-312@sha256:26533737695d39d003558de435f54f52bd54879d8184a0d7038147d1ff3ea9bd AS builder
+
+# Set the working directory in the container
+WORKDIR /app
+USER root
+
+# Install system dependencies
+RUN dnf install -y \
+    gcc \
+    && dnf update -y \
+    && dnf clean all
+
+# Copy the Poetry lock files to install dependencies
+COPY pyproject.toml poetry.lock README.md /app/
+
+# Install Poetry
+RUN pip install --no-cache-dir --upgrade poetry==2.1.2
+
+# Set the environment variable to tell Poetry to install the package in the virtual environment
+ENV POETRY_VIRTUALENVS_IN_PROJECT=true
+
+# Install the package dependencies via Poetry
+RUN poetry install --no-root --without dev
+
+# Copy the application code into the container
+COPY src/mobster /app/src/mobster
+
+# Install the package
+RUN poetry install --without dev
+
+# Use Red Hat UBI 9 Python base image for the runtime
+FROM registry.access.redhat.com/ubi9/python-312@sha256:26533737695d39d003558de435f54f52bd54879d8184a0d7038147d1ff3ea9bd
+
+ARG TARGETARCH
+
+LABEL name="mobster" \
+    description="A tool for generating and managing Software Bill of Materials (SBOM)" \
+    maintainers="The Collective team"
+
+# x-release-please-start-version
+LABEL version="2.5.0"
+# x-release-please-end
+
+
+# Set the working directory in the container
+WORKDIR /app
+
+# Copy installed dependencies from the builder stage
+COPY --from=builder /app /app
+
+USER 0
+
+# Copy needed binaries for SBOM augmentation & metadata manipulation
+COPY --from=golang /usr/local/bin/oras /usr/bin/oras
+COPY --from=golang /usr/local/bin/cosign /usr/bin/cosign
+COPY --from=golang /usr/local/bin/syft /usr/bin/syft
+# Copy license to the container
+COPY LICENSE /licenses/
+
+ENV PATH=/app/.venv/bin:$PATH
+ENV PATH=/app/bin:$PATH
+
+# Allow user to update CA trust
+RUN chmod -R g+w /etc/pki/
+
+USER 1001:0
+
+# Set the command to run your application
+CMD [".venv/bin/mobster"]

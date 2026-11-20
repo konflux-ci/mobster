@@ -1,0 +1,187 @@
+---
+kind: Pipeline
+apiVersion: tekton.dev/v1beta1
+metadata:
+  name: mobster-test
+spec:
+  workspaces:
+    - name: relevant-data
+  params:
+    - description: 'Snapshot of the application'
+      name: SNAPSHOT
+      type: string
+    - description: Options to add to the pytest call
+      name: PYTEST_OPTS
+      type: string
+      default: ""
+  tasks:
+    - name: prepare-metadata
+      workspaces:
+        - workspace: relevant-data
+      params:
+        # SNAPSHOT is auto-injected by Konflux. See
+        # https://konflux-ci.dev/docs/testing/integration/creating/
+        - name: SNAPSHOT
+          value: $(params.SNAPSHOT)
+      taskSpec:
+        params:
+          - name: SNAPSHOT
+          - name: component_name
+            type: string
+            default: "mobster-f7a65"
+        results:
+          - name: image_ref
+            description: Image reference
+        steps:
+          - name: parse-snapshot-clone-repo
+            image: registry.redhat.io/openshift4/ose-cli:v4.15
+            env:
+              - name: SNAPSHOT
+                value: $(params.SNAPSHOT)
+            script: |
+              #!/bin/bash
+              set -e
+              dnf -y install jq git
+              image_ref=$(jq -r '.components[] | select(.name == "$(params.component_name)") | .containerImage' <<< "${SNAPSHOT}")
+              git_url=$(jq -r '.components[] | select(.name == "$(params.component_name)") | .source.git.url' <<< "${SNAPSHOT}")
+              revision=$(jq -r '.components[] | select(.name == "$(params.component_name)") | .source.git.revision' <<< "${SNAPSHOT}")
+              echo -n "${image_ref}" | tee $(results.image_ref.path)
+
+              git --version
+              git clone "${git_url}" $(workspaces.relevant-data.path)/SOURCE_CODE
+              cd $(workspaces.relevant-data.path)/SOURCE_CODE
+              git checkout "${revision}"
+
+
+    - name: test-mobster
+      runAfter:
+        - prepare-metadata
+      workspaces:
+        - workspace: relevant-data
+
+      taskSpec:
+        volumes:
+          - name: zot-data
+            emptyDir: {}
+          - name: garage-meta
+            emptyDir: {}
+          - name: garage-data
+            emptyDir: {}
+        sidecars:
+          - name: garage
+            image: dxflrs/garage:v2.3.0
+            env:
+              - name: GARAGE_DEFAULT_ACCESS_KEY
+                value: GK0123456789abcdef01234567
+              - name: GARAGE_DEFAULT_SECRET_KEY
+                value: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+              - name: GARAGE_DEFAULT_BUCKET
+                value: sboms
+            volumeMounts:
+              - name: garage-meta
+                mountPath: /var/lib/garage/meta
+              - name: garage-data
+                mountPath: /var/lib/garage/data
+              - name: $(workspaces.relevant-data.volume)
+                mountPath: $(workspaces.relevant-data.path)
+            command:
+              - /garage
+              - -c
+              - $(workspaces.relevant-data.path)/SOURCE_CODE/hack/tests/garage.toml
+              - server
+              - --single-node
+              - --default-bucket
+          - name: zot
+            image: ghcr.io/project-zot/zot:latest
+            volumeMounts:
+              - name: zot-data
+                mountPath: /tmp/zot
+              - name: $(workspaces.relevant-data.volume)
+                mountPath: $(workspaces.relevant-data.path)
+            args:
+              - "serve"
+              - "$(workspaces.relevant-data.path)/SOURCE_CODE/hack/tests/zot.config.json"
+
+          - name: tpa
+            image: quay.io/redhat-user-workloads/the-collective-tenant/mobster-test-tpa:latest
+            resources:
+              limits:
+                cpu: 1
+                memory: 4Gi
+              requests:
+                cpu: 1
+                memory: 4Gi
+        results:
+          - name: TEST_OUTPUT
+            description: Test output
+        steps:
+          - name: deploy-mobster-tests
+            image: $(tasks.prepare-metadata.results.image_ref)
+            resources:
+              limits:
+                cpu: 1
+                memory: 2Gi
+              requests:
+                cpu: 1
+                memory: 2Gi
+            script: |
+              #!/bin/bash
+              set -xe
+              cd "$(workspaces.relevant-data.path)/SOURCE_CODE"
+              python3 -m venv .venv
+              source .venv/bin/activate
+              python3 -m pip install poetry
+              poetry install
+              # We need to install mobster package as a dependency for some
+              # integration tests, but we don't want to change the script itself.
+              # Poetry installs both, so we need to remove the installed mobster
+              # script to use the original one.
+              rm -f $(which mobster)
+              rm -f $(which process_product_sbom)
+              rm -f $(which process_component_sboms)
+
+              # grab latest conforma binary
+              curl -sLO https://github.com/conforma/cli/releases/download/snapshot/ec_linux_amd64
+              chmod 755 ec_linux_amd64
+              mkdir -p /app/bin
+              mv ec_linux_amd64 /app/bin/ec
+
+              echo "Using mobster application at $(which mobster)"
+              echo "Using pytest at $(which pytest)"
+              echo "Using python at $(which python3)"
+              echo "Using conforma at $(which ec)"
+              echo "Mobster package at: $(python3 -c 'import mobster; print(mobster.__file__)')"
+
+              set +e
+              # The tests can fail, but we want to capture the results anyway
+
+              pytest $(params.PYTEST_OPTS) -v --report-log=test-results.log tests/integration
+              if [ $? -eq 0 ]; then
+                RESULT="SUCCESS"
+              else
+                RESULT="FAILURE"
+              fi
+
+              test_calls=$(grep '"when": "call"' test-results.log)
+              failures=$(grep -c '"outcome": "failed"' <<< $test_calls)
+              successes=$(grep -c '"outcome": "passed"' <<< $test_calls)
+              warnings=$(grep -ic 'warning' test-results.log)
+
+              used_mem=$(cat /sys/fs/cgroup/memory.peak)
+              limit_mem=$(cat /sys/fs/cgroup/memory.max)
+              echo "Pod used memory: $used_mem B"
+              echo "Pod memory limit: $limit_mem B"
+              # Fail the test if its memory consumption spiked
+              # at more than 1 MB than the allocated limit
+              # (roughly simulates OOM kills when memory
+              # is under pressure in cluster)
+              if [ $(($used_mem - $limit_mem)) -ge 1000000 ]; then
+                echo "Test failed because of high memory consumption"
+                RESULT="FAILURE"
+              fi
+
+              TEST_OUTPUT="{ \
+              \"result\": \"$RESULT\", \"timestamp\": \"$(date -u --iso-8601=seconds)\", \
+              \"failures\": $failures, \"successes\": $successes,\"warnings\": $warnings \
+              }"
+              echo -n "${TEST_OUTPUT}" | tee $(results.TEST_OUTPUT.path)

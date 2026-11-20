@@ -1,0 +1,153 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "creationInfo": {
+    "created": "2025-05-06T13:14:21Z",
+    "creators": [
+      "Organization: Red Hat",
+      "Tool: Konflux CI"
+    ]
+  },
+  "dataLicense": "CC0-1.0",
+  "name": "registry.redhat.io/ubi10-beta/ubi@sha256:4b4976d86eefeedab6884c9d2923206c6c3c2e2471206f97fd9d7aaaecbc04ac",
+  "spdxVersion": "SPDX-2.3",
+  "documentNamespace": "https://konflux-ci.dev/spdxdocs/ubi-latest-aa76aa8c-13ce-4c13-bdf1-f16dd9a9ff54",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-image-index",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "4b4976d86eefeedab6884c9d2923206c6c3c2e2471206f97fd9d7aaaecbc04ac"
+        }
+      ],
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE_MANAGER",
+          "referenceLocator": "pkg:oci/ubi@sha256:4b4976d86eefeedab6884c9d2923206c6c3c2e2471206f97fd9d7aaaecbc04ac?repository_url=registry.redhat.io/ubi10-beta/ubi",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseDeclared": "NOASSERTION",
+      "name": "ubi",
+      "supplier": "Organization: Red Hat",
+      "versionInfo": "latest"
+    },
+    {
+      "SPDXID": "SPDXRef-image-ubi-323feb7ba28bd24088171bf0e9add6da99ce3b516b1b5d273b3775fd696c0206",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "e692418e4cbaf90ca69d05a66403747baa33ee08806650b51fab815ad7fc331f"
+        }
+      ],
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE_MANAGER",
+          "referenceLocator": "pkg:oci/ubi@sha256:e692418e4cbaf90ca69d05a66403747baa33ee08806650b51fab815ad7fc331f?arch=amd64&repository_url=registry.redhat.io/ubi10-beta/ubi",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseDeclared": "NOASSERTION",
+      "name": "ubi_amd64",
+      "supplier": "Organization: Red Hat",
+      "versionInfo": "latest"
+    },
+    {
+      "SPDXID": "SPDXRef-image-ubi-b28053224c79e78c0f150ac4733cc013476a4ead5aee1fb27df5b8a56f9b693e",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "c85623b2a5822b6e101efb05424919da653e7c15e2e3e150871c48957087d65a"
+        }
+      ],
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE_MANAGER",
+          "referenceLocator": "pkg:oci/ubi@sha256:c85623b2a5822b6e101efb05424919da653e7c15e2e3e150871c48957087d65a?arch=arm64&repository_url=registry.redhat.io/ubi10-beta/ubi",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseDeclared": "NOASSERTION",
+      "name": "ubi_arm64",
+      "supplier": "Organization: Red Hat",
+      "versionInfo": "latest"
+    },
+    {
+      "SPDXID": "SPDXRef-image-ubi-fa07cb1378857d37a5d575f22d7066fa67c3ecc7a6d688256e0c934e1551edae",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "874debf2354befc6ce90ccee2cbdab4abe2bf437aa6f4ab7649f7aeb4d57373a"
+        }
+      ],
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE_MANAGER",
+          "referenceLocator": "pkg:oci/ubi@sha256:874debf2354befc6ce90ccee2cbdab4abe2bf437aa6f4ab7649f7aeb4d57373a?arch=s390x&repository_url=registry.redhat.io/ubi10-beta/ubi",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseDeclared": "NOASSERTION",
+      "name": "ubi_s390x",
+      "supplier": "Organization: Red Hat",
+      "versionInfo": "latest"
+    },
+    {
+      "SPDXID": "SPDXRef-image-ubi-63882be2a92b81e80d7d0a777e9550b4894b1a65d5c4e240c9bbe5a841baf677",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "c8799d5d851ddd76729ebb7227818f8c0030c4443c9e8542a75ff393fc90ce12"
+        }
+      ],
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE_MANAGER",
+          "referenceLocator": "pkg:oci/ubi@sha256:c8799d5d851ddd76729ebb7227818f8c0030c4443c9e8542a75ff393fc90ce12?arch=ppc64le&repository_url=registry.redhat.io/ubi10-beta/ubi",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseDeclared": "NOASSERTION",
+      "name": "ubi_ppc64le",
+      "supplier": "Organization: Red Hat",
+      "versionInfo": "latest"
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relatedSpdxElement": "SPDXRef-image-index",
+      "relationshipType": "DESCRIBES"
+    },
+    {
+      "spdxElementId": "SPDXRef-image-ubi-323feb7ba28bd24088171bf0e9add6da99ce3b516b1b5d273b3775fd696c0206",
+      "relatedSpdxElement": "SPDXRef-image-index",
+      "relationshipType": "VARIANT_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-image-ubi-b28053224c79e78c0f150ac4733cc013476a4ead5aee1fb27df5b8a56f9b693e",
+      "relatedSpdxElement": "SPDXRef-image-index",
+      "relationshipType": "VARIANT_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-image-ubi-fa07cb1378857d37a5d575f22d7066fa67c3ecc7a6d688256e0c934e1551edae",
+      "relatedSpdxElement": "SPDXRef-image-index",
+      "relationshipType": "VARIANT_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-image-ubi-63882be2a92b81e80d7d0a777e9550b4894b1a65d5c4e240c9bbe5a841baf677",
+      "relatedSpdxElement": "SPDXRef-image-index",
+      "relationshipType": "VARIANT_OF"
+    }
+  ]
+}
