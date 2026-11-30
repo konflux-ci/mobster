@@ -78,6 +78,9 @@ def test_parse_concurrency(value: str, expected: int | type) -> None:
             ],
             True,
         ),
+        (["generate", "oci-image", "--metadata-path", "metadata.yaml"], False),
+        (["generate", "oci-image", "--image-pullspec", "quay.io/foo/bar:spam"], False),
+        (["generate", "oci-image", "--image-digest", "sha256:" + "a" * 64], False),
     ],
 )
 def test_generate_oci_image_parser(command: list[str], success: bool) -> None:

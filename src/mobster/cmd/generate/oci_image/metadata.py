@@ -32,8 +32,6 @@ class ImageData(BaseModel):
 class SBOMMetadata(BaseModel):
     """Dataclass describing an OCI image and its dependency images."""
 
-    # the OCI image that was built
-    image: ImageData
     # parent (base) image of the final stage (FROM in the last stage)
     base_image: ImageData | None = None
     # base images of builder stages (non-final FROM stages)
