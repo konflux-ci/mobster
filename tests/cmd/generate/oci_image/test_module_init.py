@@ -69,7 +69,7 @@ async def test_GenerateOciImageCommand_execute(
         (None, "non-existent file"),
         ("", "empty file"),
         ("{{invalid yaml: [", "invalid yaml"),
-        ("foo: bar\n", "wrong schema"),
+        ("builder_base_images: invalid\n", "wrong schema"),
     ],
 )
 def test_load_metadata_fallback(
@@ -103,58 +103,29 @@ async def test_GenerateOciImageCommand_execute_cannot_contextualize_cyclonedx(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ["pullspec", "digest", "oras_response", "expected_action"],
-    [
-        ("foo:v1", "sha256:1", None, "run"),
-        ("foo:v1", None, "sha256:1", "ask-oras"),
-        (None, None, None, "nothing"),
-        (None, "sha256:1", None, "warning"),
-        ("foo:v1", None, None, "error"),
-    ],
-)
-@patch("mobster.cmd.generate.oci_image.LOGGER")
 @patch("mobster.cmd.generate.oci_image.extend_sbom_with_image_reference")
-@patch("mobster.cmd.generate.oci_image.get_digest_for_image_ref")
 @patch("mobster.cmd.generate.oci_image.load_file_to_sbom")
 async def test_GenerateOciImageCommand_execute_handle_pullspec(
     mock_load_sbom: MagicMock,
-    mock_get_digest: AsyncMock,
     mock_extend_sbom: AsyncMock,
-    mock_logger: MagicMock,
-    pullspec: str | None,
-    digest: str | None,
-    oras_response: str | None,
-    expected_action: Literal["run", "warning", "error", "nothing", "ask-oras"],
 ) -> None:
     mock_load_sbom.return_value = {"spdxVersion": "SPDX-2.3"}
-    mock_get_digest.return_value = oras_response
 
     args = MagicMock()
     args.from_syft = [Path("foo")]
     args.from_hermeto = None
-    args.image_pullspec = pullspec
-    args.image_digest = digest
+    args.image_pullspec = "foo:v1"
+    args.image_digest = "sha256:" + "a" * 64
+    args.arch = "amd64"
     args.metadata_path = None
     args.parsed_dockerfile_path = None
     command = GenerateOciImageCommand(args)
-    if expected_action == "error":
-        with pytest.raises(ValueError):
-            await command.execute()
-    else:
-        await command.execute()
-        if expected_action == "nothing":
-            mock_extend_sbom.assert_not_awaited()
-            return
-        if expected_action == "warning":
-            mock_logger.warning.assert_any_call(
-                "Provided image digest but no pullspec. The digest value is ignored."
-            )
-            return
-        if expected_action == "ask-oras":
-            mock_get_digest.assert_awaited_once()
-
-        mock_extend_sbom.assert_awaited_once()
+    await command.execute()
+    mock_extend_sbom.assert_awaited_once_with(
+        mock_load_sbom.return_value,
+        Image("foo", args.image_digest, tag="v1", arch="amd64"),
+        is_builder_image=False,
+    )
 
 
 @pytest.mark.asyncio
@@ -265,7 +236,7 @@ async def test_GenerateOciImageCommand__soft_validate_content_cdx(
         (None, Path("hermeto.json"), None, None, "load_hermeto"),
         (None, None, "foo:latest", None, "scan_syft"),
         # metadata, no images
-        (None, None, None, Path("metadata.yaml"), "scan_syft_metadata"),
+        (None, None, "foo:latest", Path("metadata.yaml"), "scan_syft_metadata"),
         # metadata, syft image
         ([Path("syft.json")], None, None, Path("metadata.yaml"), "load_syft"),
         # metadata, hermeto image
@@ -371,7 +342,7 @@ async def test_GenerateOciImageCommand__handle_bom_inputs(
             mock_merge.assert_not_called()
 
         elif expected_action == "scan_syft_metadata":
-            mock_syft_scan.assert_awaited_once_with(command._metadata.image.pullspec)
+            mock_syft_scan.assert_awaited_once_with(image_pullspec)
             mock_load_file_to_sbom.assert_not_called()
             mock_load_file_to_dict.assert_not_called()
             mock_merge.assert_not_called()
@@ -622,7 +593,9 @@ async def test_assess_contextual_workflow_logs_all_exception_messages(
 @patch("mobster.cmd.generate.oci_image.extend_sbom_with_base_images")
 @patch("mobster.cmd.generate.oci_image.get_base_images_refs_from_dockerfile")
 @patch("mobster.cmd.generate.oci_image.load_file_to_sbom")
+@patch("mobster.cmd.generate.oci_image.extend_sbom_with_image_reference")
 async def test_execute_deprecated_path_no_attribute_error(
+    mock_extend_image: AsyncMock,
     mock_load_sbom: MagicMock,
     mock_get_base_refs: AsyncMock,
     mock_extend_base: AsyncMock,
@@ -640,8 +613,8 @@ async def test_execute_deprecated_path_no_attribute_error(
     args = MagicMock()
     args.from_syft = [Path("foo")]
     args.from_hermeto = None
-    args.image_pullspec = None
-    args.image_digest = None
+    args.image_pullspec = "foo:v1"
+    args.image_digest = "sha256:" + "a" * 64
     args.metadata_path = None
     args.parsed_dockerfile_path = parsed_df
     args.additional_base_image = []

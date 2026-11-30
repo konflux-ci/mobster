@@ -153,11 +153,13 @@ def generate_oci_image_parser(subparsers: Any) -> None:
         type=validated_pullspec,
         help="Image pullspec for the OCI image in the format "
         "<registry>/<repository>:<tag>",
+        required=True,
     )
     oci_image_parser.add_argument(
         "--image-digest",
         type=validated_digest,
         help="Image digest for the OCI image in the format sha256:<digest>",
+        required=True,
     )
     oci_image_parser.add_argument(
         "--metadata-path",

@@ -263,9 +263,9 @@ class GenerateOciImageCommandArgs:
     from_syft: list[Path] | None
     from_hermeto: Path | None
     metadata_path: Path | None
+    image_pullspec: str
+    image_digest: str
     output: Path | None = None
-    image_pullspec: str | None = None
-    image_digest: str | None = None
     contextualize: bool = False
     skip_validation: bool = False
     arch: str | None = None
@@ -287,6 +287,8 @@ def test_case_spdx_with_hermeto_and_additional() -> GenerateOciImageTestCase:
     """Test case with SPDX format, hermeto BOM, and additional base images."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             from_syft=[
                 Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
             ],
@@ -306,6 +308,8 @@ def test_case_spdx_with_hermeto_and_content_filtering() -> GenerateOciImageTestC
     """Test case with SPDX format, hermeto BOM, and filtering by architecture."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             arch="x86_64",
             from_syft=None,
             from_hermeto=Path(
@@ -326,6 +330,8 @@ def test_case_spdx_without_hermeto_without_additional() -> GenerateOciImageTestC
     """Test case with SPDX format, no hermeto BOM, and no additional base images."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             from_syft=[
                 Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
             ],
@@ -348,6 +354,8 @@ def test_case_spdx_multiple_syft() -> GenerateOciImageTestCase:
     """
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             metadata_path=Path(
                 "tests/data/buildprobe_metadata/metadata_single_stage_base_no_builder_no_extra.yaml"
             ),
@@ -370,6 +378,8 @@ def test_case_spdx_from_scratch() -> GenerateOciImageTestCase:
     """Test case with SPDX format, FROM scratch (no base_image in metadata)."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             from_syft=[
                 Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
             ],
@@ -392,6 +402,8 @@ def test_case_spdx_from_scratch_single_stage() -> GenerateOciImageTestCase:
     """
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             from_syft=[
                 Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
             ],
@@ -411,6 +423,8 @@ def test_case_spdx_with_extra_image() -> GenerateOciImageTestCase:
     """Test case with SPDX format, external image content (COPY --from=image:tag)."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             from_syft=[
                 Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
             ],
@@ -430,6 +444,8 @@ def test_case_cyclonedx_with_additional() -> GenerateOciImageTestCase:
     """Test case with CycloneDX format and additional base images."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             metadata_path=Path(
                 "tests/data/buildprobe_metadata/metadata_single_stage_base_and_extra_image_no_builder.yaml"
             ),

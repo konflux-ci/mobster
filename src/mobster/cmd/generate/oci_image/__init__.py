@@ -36,7 +36,6 @@ from mobster.cmd.generate.oci_image.metadata import SBOMMetadata
 from mobster.cmd.generate.oci_image.sbom_utils import (
     extend_sbom_with_base_images,
     get_base_images_refs_from_dockerfile,
-    get_digest_for_image_ref,
     get_image_objects_from_file,
 )
 from mobster.cmd.generate.oci_image.spdx_utils import (
@@ -169,9 +168,6 @@ class GenerateOciImageCommand(GenerateCommandWithOutputTypeSelector):
             )
         pullspec = self.cli_args.image_pullspec
 
-        if self.cli_args.metadata_path is not None:
-            self._load_metadata()
-            pullspec = self._metadata.image.pullspec
         if self.cli_args.from_syft is not None:
             # Merging Syft & Hermeto SBOMs
             if len(self.cli_args.from_syft) > 1 or self.cli_args.from_hermeto:
@@ -430,6 +426,8 @@ class GenerateOciImageCommand(GenerateCommandWithOutputTypeSelector):
         LOGGER.debug("Generating SBOM document for OCI image")
 
         # Get/merge the raw SBOM into an SBOM object
+        if self.cli_args.metadata_path is not None:
+            self._load_metadata()
         sbom = await self._handle_bom_inputs()
         image_arch = self.cli_args.arch or mobster.utils.identify_arch()
 
@@ -441,15 +439,20 @@ class GenerateOciImageCommand(GenerateCommandWithOutputTypeSelector):
         base_images_refs = []
         base_images_map: dict[str, Image] = {}
 
+        component_image = Image.from_image_index_url_and_digest(
+            self.cli_args.image_pullspec,
+            self.cli_args.image_digest,
+            arch=image_arch,
+        )
+        await extend_sbom_with_image_reference(
+            sbom, component_image, is_builder_image=False
+        )
+
         # Use buildprobe metadata if loaded successfully, otherwise fall back to
         # deprecated dockerfile-json path
         # Buildprobe metadata path supports full contextualization parent / builder
         # dockerfile-json path supports non-contextualized SBOM only
         if self._metadata is not None:
-            # built image reference
-            image = self._metadata.image.to_image(image_arch)
-            await extend_sbom_with_image_reference(sbom, image, is_builder_image=False)
-
             # builder base images
             for builder_base_image_data in self._metadata.builder_base_images:
                 builder_base_image = builder_base_image_data.to_image()
@@ -485,31 +488,6 @@ class GenerateOciImageCommand(GenerateCommandWithOutputTypeSelector):
                     sbom, base_image, image_arch
                 )
             sbom = contextual_sbom or sbom
-        elif self.cli_args.image_pullspec:
-            if not self.cli_args.image_digest:
-                LOGGER.info(
-                    "Provided pullspec but not digest."
-                    " Resolving the digest using oras..."
-                )
-                self.cli_args.image_digest = await get_digest_for_image_ref(
-                    self.cli_args.image_pullspec, image_arch
-                )
-            if not self.cli_args.image_digest:
-                raise ValueError(
-                    "No value for image digest was provided "
-                    "and the image is not visible to oras!"
-                )
-
-            image = Image.from_image_index_url_and_digest(
-                self.cli_args.image_pullspec,
-                self.cli_args.image_digest,
-                arch=image_arch,
-            )
-            await extend_sbom_with_image_reference(sbom, image, is_builder_image=False)
-        elif self.cli_args.image_digest:
-            LOGGER.warning(
-                "Provided image digest but no pullspec. The digest value is ignored."
-            )
 
         # Deprecated fallback if buildprobe metadata are not available:
         # dockerfile-json input, enrich SBOM for image packages,

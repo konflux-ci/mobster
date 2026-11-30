@@ -27,7 +27,6 @@ def make_metadata_yaml(
     """Create a yaml file suitable for the --metadata-path option in `mobster
     generate oci-image`. Mimics buildprobe output format."""
     metadata: dict[str, Any] = {
-        "image": _image_to_dict(img),
         "builder_base_images": [],
         "extra_images": [],
     }
@@ -111,6 +110,10 @@ async def generate_child_image_sbom(child_image: Image, tmp_path: Path) -> Path:
             "--output",
             str(output_file),
             "oci-image",
+            "--image-pullspec",
+            f"{child_image.repository}:{child_image.tag}",
+            "--image-digest",
+            child_image.digest,
             "--from-syft",
             str(TESTDATA_PATH / "integration" / "image.syft.spdx.json"),
             "--metadata-path",

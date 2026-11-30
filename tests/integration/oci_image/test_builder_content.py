@@ -95,6 +95,7 @@ async def capture_builder_content_workflow(
             extra_imgs=extra_imgs,
             base_img=base_img,
         ),
+        image=img,
         build_metadata_path=build_metadata_path,
         input_sbom_path=input_sbom,
         output_sbom_path=tmp_path / "builder_content.output.spdx.json",
