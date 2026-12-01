@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from spdx_tools.spdx.model.document import Document
+from spdx_tools.spdx.model.package import PackagePurpose
 from spdx_tools.spdx.model.relationship import Relationship, RelationshipType
 from spdx_tools.spdx.parser.parse_anything import parse_file
 from spdx_tools.spdx.validation.document_validator import validate_full_spdx_document
@@ -272,10 +273,6 @@ def grandparent_input_sbom(
         SPDXSBOMBuilder()
         .name("grandparent")
         .root_contains(grandparent_packages)
-        .root_purl(
-            "pkg:oci/registry.redhat.io%2Fubi10"
-            "@sha256%3A4ab0d32a67e22a27ea3ba4ad00a3a5aee008386ae4f0086c9a720401ab1aca43?arch=amd64"
-        )
         .build()
     )
 
@@ -312,15 +309,24 @@ def grandparent_input_sbom_deep(
         .build()
     )
 
-    doc = (
-        SPDXSBOMBuilder()
+    grandparent_image = (
+        SPDXPackageBuilder()
         .name("grandparent")
-        .root_contains(grandparent_packages)
-        .root_build_tool_of([ancestor_package])
-        .root_purl(
+        .spdx_id("SPDXRef-image-grandparent")
+        .version("v1.0.0")
+        .purl(
             "pkg:oci/registry.redhat.io%2Fubi10"
             "@sha256%3A4ab0d32a67e22a27ea3ba4ad00a3a5aee008386ae4f0086c9a720401ab1aca43?arch=amd64"
         )
+        .primary_package_purpose(PackagePurpose.CONTAINER)
+        .build()
+    )
+    doc = (
+        SPDXSBOMBuilder()
+        .name("grandparent")
+        .root_describes([grandparent_image])
+        .root_contains(grandparent_packages)
+        .build_tool_of(ancestor_package, [grandparent_image])
         .build()
     )
 
@@ -343,12 +349,8 @@ def parent_input_sbom(
     doc = (
         SPDXSBOMBuilder()
         .name("parent")
-        .root_contains(grandparent_packages)
-        .root_contains(parent_packages)
-        .root_contains(parent_only_packages)
-        .root_purl(
-            "pkg:oci/registry.redhat.io%2Fubi10"
-            "@sha256%3A4ab0d32a67e22a27ea3ba4ad00a3a5aee008386ae4f0086c9a720401ab1aca43?arch=amd64"
+        .root_contains(
+            [*grandparent_packages, *parent_packages, *parent_only_packages],
         )
         .build()
     )
@@ -372,12 +374,8 @@ def component_input_sbom(
     doc = (
         SPDXSBOMBuilder()
         .name("component")
-        .root_contains(grandparent_packages)
-        .root_contains(parent_packages)
-        .root_contains(component_packages)
-        .root_purl(
-            "pkg:oci/registry.redhat.io%2Fubi10"
-            "@sha256%3A4ab0d32a67e22a27ea3ba4ad00a3a5aee008386ae4f0086c9a720401ab1aca43?arch=amd64"
+        .root_contains(
+            [*grandparent_packages, *parent_packages, *component_packages],
         )
         .build()
     )
@@ -432,17 +430,28 @@ def legacy_parent_sbom(
         .build()
     )
 
-    doc = (
-        SPDXSBOMBuilder()
+    parent_image = (
+        SPDXPackageBuilder()
         .name("parent")
-        .root_contains(grandparent_packages)
-        .root_contains(parent_packages)
-        .root_contains(parent_only_packages)
-        .root_build_tool_of([base_img_package] + [builder_package])
-        .root_purl(
+        .spdx_id("SPDXRef-image-parent")
+        .version("v1.0.0")
+        .purl(
             "pkg:oci/registry.redhat.io%2Fubi10"
             "@sha256%3A4ab0d32a67e22a27ea3ba4ad00a3a5aee008386ae4f0086c9a720401ab1aca43?arch=amd64"
         )
+        .primary_package_purpose(PackagePurpose.CONTAINER)
+        .build()
+    )
+    doc = (
+        SPDXSBOMBuilder()
+        .name("parent")
+        .root_describes([parent_image])
+        .contains(
+            parent_image,
+            [*grandparent_packages, *parent_packages, *parent_only_packages],
+        )
+        .build_tool_of(base_img_package, [parent_image])
+        .build_tool_of(builder_package, [parent_image])
         .build()
     )
 
@@ -582,7 +591,7 @@ def parent_intermediate_content_pkg() -> SBOMPackage:
 def grandparent_image_package() -> AnnotatedPackage:
     """
     Grandparent (base) image package of the parent. In the parent SBOM the parent
-    root is DESCENDANT_OF this package, and it is annotated as a base image
+    image is DESCENDANT_OF this package, and it is annotated as a base image
     (is_base_image).
     """
     return (
@@ -644,29 +653,40 @@ def parent_with_builder_content_sbom(
     parent_builder_image = parent_builder_image_package
     parent_intermediate_image = parent_intermediate_image_package
 
+    parent_image = (
+        SPDXPackageBuilder()
+        .name("parent")
+        .spdx_id("SPDXRef-image-parent")
+        .version("v1.0.0")
+        .purl(
+            "pkg:oci/registry.redhat.io%2Fubi10"
+            "@sha256%3A4ab0d32a67e22a27ea3ba4ad00a3a5aee008386ae4f0086c9a720401ab1aca43?arch=amd64"
+        )
+        .primary_package_purpose(PackagePurpose.CONTAINER)
+        .build()
+    )
     doc = (
         SPDXSBOMBuilder()
         .name("parent")
-        .root_contains(parent_packages)
-        .root_descendant_of(grandparent_image_package)
-        .root_build_tool_of([parent_builder_image])
-        .contains(parent_builder_image, parent_builder_content_pkg.to_spdx())
-        .descendant_of(parent_intermediate_image, parent_builder_image)
-        .contains(parent_intermediate_image, parent_intermediate_content_pkg.to_spdx())
+        .root_describes([parent_image])
+        .contains(parent_image, parent_packages)
+        .descendant_of(parent_image, [grandparent_image_package])
+        .build_tool_of(parent_builder_image, [parent_image])
+        .contains(parent_builder_image, [parent_builder_content_pkg.to_spdx()])
+        .descendant_of(parent_intermediate_image, [parent_builder_image])
+        .contains(
+            parent_intermediate_image, [parent_intermediate_content_pkg.to_spdx()]
+        )
         .descendant_of(
-            grandparent_intermediate_image_package, grandparent_builder_image_package
+            grandparent_intermediate_image_package, [grandparent_builder_image_package]
         )
         .contains(
             grandparent_builder_image_package,
-            grandparent_builder_content_pkg.to_spdx(),
+            [grandparent_builder_content_pkg.to_spdx()],
         )
         .contains(
             grandparent_intermediate_image_package,
-            grandparent_intermediate_content_pkg.to_spdx(),
-        )
-        .root_purl(
-            "pkg:oci/registry.redhat.io%2Fubi10"
-            "@sha256%3A4ab0d32a67e22a27ea3ba4ad00a3a5aee008386ae4f0086c9a720401ab1aca43?arch=amd64"
+            [grandparent_intermediate_content_pkg.to_spdx()],
         )
         .build()
     )
@@ -709,15 +729,15 @@ def component_input_sbom_with_parent_builder_content(
     doc = (
         SPDXSBOMBuilder()
         .name("component")
-        .root_contains(parent_packages)
-        .root_contains(component_packages)
-        .root_contains([parent_builder_content_pkg.to_spdx()])
-        .root_contains([parent_intermediate_content_pkg.to_spdx()])
-        .root_contains([grandparent_builder_content_pkg.to_spdx()])
-        .root_contains([grandparent_intermediate_content_pkg.to_spdx()])
-        .root_purl(
-            "pkg:oci/registry.redhat.io%2Fubi10"
-            "@sha256%3A4ab0d32a67e22a27ea3ba4ad00a3a5aee008386ae4f0086c9a720401ab1aca43?arch=amd64"
+        .root_contains(
+            [
+                *parent_packages,
+                *component_packages,
+                parent_builder_content_pkg.to_spdx(),
+                parent_intermediate_content_pkg.to_spdx(),
+                grandparent_builder_content_pkg.to_spdx(),
+                grandparent_intermediate_content_pkg.to_spdx(),
+            ],
         )
         .build()
     )
