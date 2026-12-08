@@ -114,7 +114,7 @@ async def generate_child_image_sbom(child_image: Image, tmp_path: Path) -> Path:
             f"{child_image.repository}:{child_image.tag}",
             "--image-digest",
             child_image.digest,
-            "--from-syft",
+            "--from-image-syft",
             str(TESTDATA_PATH / "integration" / "image.syft.spdx.json"),
             "--metadata-path",
             str(metadata_file),

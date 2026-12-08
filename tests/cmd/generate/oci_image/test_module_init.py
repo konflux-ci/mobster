@@ -18,7 +18,6 @@ from spdx_tools.spdx.model.package import Package
 
 from mobster.cmd.enrich import EnrichCommand
 from mobster.cmd.generate.oci_image import GenerateOciImageCommand
-from mobster.cmd.generate.oci_image.metadata import SBOMMetadata
 from mobster.error import ContextualWorkflowError, SBOMError
 from mobster.image import Image
 from mobster.sbom.cyclonedx_wrapper import CycloneDX1BomWrapper
@@ -35,9 +34,8 @@ from tests.conftest import (
     "test_case",
     [
         lf("test_case_spdx_with_hermeto_and_additional"),
-        lf("test_case_spdx_with_hermeto_and_content_filtering"),
         lf("test_case_spdx_without_hermeto_without_additional"),
-        lf("test_case_spdx_multiple_syft"),
+        lf("test_case_spdx_image_and_source_syft"),
         lf("test_case_spdx_from_scratch"),
         lf("test_case_spdx_from_scratch_single_stage"),
         lf("test_case_spdx_with_extra_image"),
@@ -104,15 +102,19 @@ async def test_GenerateOciImageCommand_execute_cannot_contextualize_cyclonedx(
 
 @pytest.mark.asyncio
 @patch("mobster.cmd.generate.oci_image.extend_sbom_with_image_reference")
-@patch("mobster.cmd.generate.oci_image.load_file_to_sbom")
+@patch("mobster.cmd.generate.oci_image.load_dict_to_sbom")
+@patch("mobster.utils.load_file_to_dict")
 async def test_GenerateOciImageCommand_execute_handle_pullspec(
+    mock_load_file_to_dict: MagicMock,
     mock_load_sbom: MagicMock,
     mock_extend_sbom: AsyncMock,
 ) -> None:
+    mock_load_file_to_dict.return_value = {"spdxVersion": "SPDX-2.3"}
     mock_load_sbom.return_value = {"spdxVersion": "SPDX-2.3"}
 
     args = MagicMock()
-    args.from_syft = [Path("foo")]
+    args.from_image_syft = Path("foo")
+    args.from_source_syft = None
     args.from_hermeto = None
     args.image_pullspec = "foo:v1"
     args.image_digest = "sha256:" + "a" * 64
@@ -129,13 +131,14 @@ async def test_GenerateOciImageCommand_execute_handle_pullspec(
 
 
 @pytest.mark.asyncio
-@patch("mobster.sbom.load.load_file_to_dict")
+@patch("mobster.utils.load_file_to_dict")
 async def test_GenerateOciImageCommand_execute_unknown_sbom(
     mock_load_sbom: MagicMock,
 ) -> None:
     args = MagicMock()
     mock_load_sbom.return_value = {"foo": "bar"}
-    args.from_syft = [Path("foo")]
+    args.from_image_syft = Path("foo")
+    args.from_source_syft = None
     args.from_hermeto = None
     args.image_pullspec = None
     args.image_digest = None
@@ -214,138 +217,85 @@ async def test_GenerateOciImageCommand__soft_validate_content_cdx(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ["syft_boms", "hermeto_bom", "image_pullspec", "metadata_path", "expected_action"],
     [
-        # no SBOMs
-        (None, None, None, None, "raise_error"),
-        # single syft
-        ([Path("syft.json")], None, None, None, "load_syft"),
-        # multiple syft
-        ([Path("syft1.json"), Path("syft2.json")], None, None, None, "merge"),
-        # syft + hermeto
-        ([Path("syft.json")], Path("hermeto.json"), None, None, "merge"),
-        # multiple syft + hermeto
+        "image_syft_bom",
+        "source_syft_bom",
+        "hermeto_bom",
+        "expected_action",
+    ],
+    [
+        # final-image Syft only
+        (Path("image.json"), None, None, "load_syft"),
+        # final-image Syft + source Syft
+        (Path("image.json"), Path("source.json"), None, "merge"),
+        # final-image Syft + Hermeto
+        (Path("image.json"), None, Path("hermeto.json"), "merge"),
+        # final-image Syft + source Syft + Hermeto
         (
-            [Path("syft1.json"), Path("syft2.json")],
+            Path("image.json"),
+            Path("source.json"),
             Path("hermeto.json"),
-            None,
-            None,
-            "merge",
-        ),
-        # only hermeto
-        (None, Path("hermeto.json"), None, None, "load_hermeto"),
-        (None, None, "foo:latest", None, "scan_syft"),
-        # metadata, no images
-        (None, None, "foo:latest", Path("metadata.yaml"), "scan_syft_metadata"),
-        # metadata, syft image
-        ([Path("syft.json")], None, None, Path("metadata.yaml"), "load_syft"),
-        # metadata, hermeto image
-        (None, Path("hermeto.json"), None, Path("metadata.yaml"), "load_hermeto"),
-        # metadata, hermeto + spdx images
-        (
-            [Path("syft.json")],
-            Path("hermeto.json"),
-            None,
-            Path("metadata.yaml"),
             "merge",
         ),
     ],
 )
-@patch("mobster.cmd.generate.oci_image.GenerateOciImageCommand._load_metadata")
-@patch("mobster.cmd.generate.oci_image.syft.scan_image")
 @patch(
     "mobster.cmd.generate.oci_image.GenerateOciImageCommand._load_and_filter_hermeto_sbom"
 )
 @patch("mobster.cmd.generate.oci_image.load_dict_to_sbom")
-@patch("mobster.cmd.generate.oci_image.load_file_to_sbom")
 @patch("mobster.utils.load_file_to_dict")
 @patch("mobster.cmd.generate.oci_image.merge_sboms")
 async def test_GenerateOciImageCommand__handle_bom_inputs(
     mock_merge: MagicMock,
     mock_load_file_to_dict: MagicMock,
-    mock_load_file_to_sbom: MagicMock,
     mock_load_dict_to_sbom: MagicMock,
     mock_load_hermeto_sbom: AsyncMock,
-    mock_syft_scan: AsyncMock,
-    mock_load_metadata: MagicMock,
-    syft_boms: list[Path],
+    image_syft_bom: Path,
+    source_syft_bom: Path | None,
     hermeto_bom: Path | None,
-    image_pullspec: str | None,
-    metadata_path: str | None,
-    expected_action: Literal["raise_error", "load_syft", "load_hermeto", "merge"],
+    expected_action: Literal["load_syft", "merge"],
 ) -> None:
     command = GenerateOciImageCommand(MagicMock())
     command.cli_args.from_hermeto = hermeto_bom
-    command.cli_args.from_syft = syft_boms
-    command.cli_args.image_pullspec = image_pullspec
-    command.cli_args.metadata_path = metadata_path
-
-    mock_syft_data = MagicMock(name="syft_data")
+    command.cli_args.from_image_syft = image_syft_bom
+    command.cli_args.from_source_syft = source_syft_bom
+    mock_image_syft_data = MagicMock(name="image_syft_data")
+    mock_source_syft_data = MagicMock(name="source_syft_data")
     mock_hermeto_data = MagicMock(name="hermeto_data")
     mock_merged_data = MagicMock(name="merged_data")
 
-    mock_load_file_to_dict.return_value = mock_syft_data
-    mock_load_file_to_sbom.return_value = mock_syft_data
+    def load_syft_to_dict(path: Path, **_: Any) -> MagicMock:
+        if path == image_syft_bom:
+            return mock_image_syft_data
+        assert path == source_syft_bom
+        return mock_source_syft_data
+
+    mock_load_file_to_dict.side_effect = load_syft_to_dict
     mock_load_dict_to_sbom.side_effect = lambda sbom, append_mobster=False: sbom
     mock_load_hermeto_sbom.return_value = mock_hermeto_data
     mock_merge.return_value = mock_merged_data
 
-    def mock_metadata() -> None:
-        command._metadata = SBOMMetadata.model_validate(
-            {
-                "image": {
-                    "pullspec": "foo.io/bar:latest",
-                    "digest": "bar:12345678901234567890123456789012",
-                },
-                "builder_base_images": [],
-                "extra_images": [],
-            }
+    result = await command._handle_bom_inputs()
+
+    if expected_action == "load_syft":
+        assert hermeto_bom is None
+        mock_load_dict_to_sbom.assert_called_once_with(
+            mock_image_syft_data, append_mobster=True
         )
+        assert result == mock_image_syft_data
+        mock_merge.assert_not_called()
+        return
 
-    mock_load_metadata.side_effect = mock_metadata
+    syft_boms_dict = [mock_image_syft_data]
+    if source_syft_bom:
+        syft_boms_dict.append(mock_source_syft_data)
+    hermeto_bom_dict = mock_hermeto_data if hermeto_bom else None
 
-    if expected_action == "raise_error":
-        with pytest.raises(ArgumentError):
-            await command._handle_bom_inputs()
-    else:
-        result = await command._handle_bom_inputs()
-
-        if expected_action == "load_syft":
-            assert syft_boms is not None
-            assert hermeto_bom is None
-            mock_load_file_to_sbom.assert_called_once()
-            assert result == mock_syft_data
-            mock_merge.assert_not_called()
-
-        elif expected_action == "load_hermeto":
-            assert hermeto_bom is not None
-            assert syft_boms is None
-            mock_load_hermeto_sbom.assert_awaited_once()
-            mock_load_dict_to_sbom.assert_called_once()
-            assert result == mock_hermeto_data
-            mock_merge.assert_not_called()
-
-        elif expected_action == "merge":
-            syft_boms_dict = [mock_syft_data for _ in syft_boms]
-            hermeto_bom_dict = mock_hermeto_data if hermeto_bom else None
-
-            mock_merge.assert_called_once_with(syft_boms_dict, hermeto_bom_dict)
-            assert result == mock_merged_data
-            mock_load_file_to_dict.assert_called()
-            if hermeto_bom:
-                mock_load_hermeto_sbom.assert_awaited_once()
-
-        elif expected_action == "scan_syft":
-            mock_syft_scan.assert_awaited_once_with(image_pullspec)
-            mock_load_file_to_sbom.assert_not_called()
-            mock_load_file_to_dict.assert_not_called()
-            mock_merge.assert_not_called()
-
-        elif expected_action == "scan_syft_metadata":
-            mock_syft_scan.assert_awaited_once_with(image_pullspec)
-            mock_load_file_to_sbom.assert_not_called()
-            mock_load_file_to_dict.assert_not_called()
-            mock_merge.assert_not_called()
+    mock_merge.assert_called_once_with(syft_boms_dict, hermeto_bom_dict)
+    assert result == mock_merged_data
+    mock_load_file_to_dict.assert_called()
+    if hermeto_bom:
+        mock_load_hermeto_sbom.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -592,10 +542,12 @@ async def test_assess_contextual_workflow_logs_all_exception_messages(
 )
 @patch("mobster.cmd.generate.oci_image.extend_sbom_with_base_images")
 @patch("mobster.cmd.generate.oci_image.get_base_images_refs_from_dockerfile")
-@patch("mobster.cmd.generate.oci_image.load_file_to_sbom")
+@patch("mobster.cmd.generate.oci_image.load_dict_to_sbom")
+@patch("mobster.utils.load_file_to_dict")
 @patch("mobster.cmd.generate.oci_image.extend_sbom_with_image_reference")
 async def test_execute_deprecated_path_no_attribute_error(
     mock_extend_image: AsyncMock,
+    mock_load_file_to_dict: MagicMock,
     mock_load_sbom: MagicMock,
     mock_get_base_refs: AsyncMock,
     mock_extend_base: AsyncMock,
@@ -604,6 +556,7 @@ async def test_execute_deprecated_path_no_attribute_error(
 ) -> None:
     """Regression: when metadata is None (deprecated dockerfile-json path),
     contextualization should not be attempted anymore."""
+    mock_load_file_to_dict.return_value = {"spdxVersion": "SPDX-2.3"}
     mock_load_sbom.return_value = {"spdxVersion": "SPDX-2.3"}
     mock_get_base_refs.return_value = ["registry.example.com/ubi:latest"]
 
@@ -611,7 +564,8 @@ async def test_execute_deprecated_path_no_attribute_error(
     parsed_df.write_text('{"Stages": []}')
 
     args = MagicMock()
-    args.from_syft = [Path("foo")]
+    args.from_image_syft = Path("foo")
+    args.from_source_syft = None
     args.from_hermeto = None
     args.image_pullspec = "foo:v1"
     args.image_digest = "sha256:" + "a" * 64

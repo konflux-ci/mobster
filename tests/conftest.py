@@ -260,7 +260,8 @@ def spdx_sbom_skeleton() -> Generator[dict[str, Any], Any, Any]:
 
 @dataclass
 class GenerateOciImageCommandArgs:
-    from_syft: list[Path] | None
+    from_image_syft: Path | None
+    from_source_syft: Path | None
     from_hermeto: Path | None
     metadata_path: Path | None
     image_pullspec: str
@@ -289,9 +290,10 @@ def test_case_spdx_with_hermeto_and_additional() -> GenerateOciImageTestCase:
         args=GenerateOciImageCommandArgs(
             image_pullspec="quay.io/foobar/examplecontainer:v10",
             image_digest="sha256:11111111111111111111111111111111",
-            from_syft=[
-                Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
-            ],
+            from_image_syft=Path(
+                "tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json"
+            ),
+            from_source_syft=None,
             from_hermeto=Path("tests/sbom/test_merge_data/spdx/cachi2.bom.json"),
             metadata_path=Path(
                 "tests/data/buildprobe_metadata/metadata_multistage_base_with_builder_and_extra.yaml"
@@ -304,37 +306,16 @@ def test_case_spdx_with_hermeto_and_additional() -> GenerateOciImageTestCase:
 
 
 @pytest.fixture()
-def test_case_spdx_with_hermeto_and_content_filtering() -> GenerateOciImageTestCase:
-    """Test case with SPDX format, hermeto BOM, and filtering by architecture."""
-    return GenerateOciImageTestCase(
-        args=GenerateOciImageCommandArgs(
-            image_pullspec="quay.io/foobar/examplecontainer:v10",
-            image_digest="sha256:11111111111111111111111111111111",
-            arch="x86_64",
-            from_syft=None,
-            from_hermeto=Path(
-                "tests/cmd/generate/oci_image/test_hermeto_sbom_filter_data/spdx.bom.json"
-            ),
-            metadata_path=Path(
-                "tests/data/buildprobe_metadata/metadata_multistage_base_with_builder_no_extra.yaml"
-            ),
-        ),
-        expected_sbom_path=Path(
-            "tests/cmd/generate/oci_image/test_hermeto_sbom_filter_data/x86_64-spdx.bom.json"
-        ),
-    )
-
-
-@pytest.fixture()
 def test_case_spdx_without_hermeto_without_additional() -> GenerateOciImageTestCase:
     """Test case with SPDX format, no hermeto BOM, and no additional base images."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
             image_pullspec="quay.io/foobar/examplecontainer:v10",
             image_digest="sha256:11111111111111111111111111111111",
-            from_syft=[
-                Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
-            ],
+            from_image_syft=Path(
+                "tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json"
+            ),
+            from_source_syft=None,
             from_hermeto=None,
             metadata_path=Path(
                 "tests/data/buildprobe_metadata/metadata_single_stage_base_no_builder_no_extra.yaml"
@@ -347,7 +328,7 @@ def test_case_spdx_without_hermeto_without_additional() -> GenerateOciImageTestC
 
 
 @pytest.fixture()
-def test_case_spdx_multiple_syft() -> GenerateOciImageTestCase:
+def test_case_spdx_image_and_source_syft() -> GenerateOciImageTestCase:
     """
     Test case with SPDX format, multiple syft BOMs, and no base image digest
     content.
@@ -359,12 +340,12 @@ def test_case_spdx_multiple_syft() -> GenerateOciImageTestCase:
             metadata_path=Path(
                 "tests/data/buildprobe_metadata/metadata_single_stage_base_no_builder_no_extra.yaml"
             ),
-            from_syft=[
-                Path(
-                    "tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json"
-                ),
-                Path("tests/sbom/test_merge_data/spdx/syft-sboms/ubi-micro.bom.json"),
-            ],
+            from_image_syft=Path(
+                "tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json"
+            ),
+            from_source_syft=Path(
+                "tests/sbom/test_merge_data/spdx/syft-sboms/ubi-micro.bom.json"
+            ),
             from_hermeto=None,
         ),
         expected_sbom_path=Path(
@@ -380,9 +361,10 @@ def test_case_spdx_from_scratch() -> GenerateOciImageTestCase:
         args=GenerateOciImageCommandArgs(
             image_pullspec="quay.io/foobar/examplecontainer:v10",
             image_digest="sha256:11111111111111111111111111111111",
-            from_syft=[
-                Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
-            ],
+            from_image_syft=Path(
+                "tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json"
+            ),
+            from_source_syft=None,
             from_hermeto=None,
             metadata_path=Path(
                 "tests/data/buildprobe_metadata/metadata_multistage_from_scratch_with_builder_no_extra.yaml"
@@ -404,9 +386,10 @@ def test_case_spdx_from_scratch_single_stage() -> GenerateOciImageTestCase:
         args=GenerateOciImageCommandArgs(
             image_pullspec="quay.io/foobar/examplecontainer:v10",
             image_digest="sha256:11111111111111111111111111111111",
-            from_syft=[
-                Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
-            ],
+            from_image_syft=Path(
+                "tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json"
+            ),
+            from_source_syft=None,
             from_hermeto=None,
             metadata_path=Path(
                 "tests/data/buildprobe_metadata/metadata_single_stage_from_scratch_no_builder_no_extra.yaml"
@@ -425,9 +408,10 @@ def test_case_spdx_with_extra_image() -> GenerateOciImageTestCase:
         args=GenerateOciImageCommandArgs(
             image_pullspec="quay.io/foobar/examplecontainer:v10",
             image_digest="sha256:11111111111111111111111111111111",
-            from_syft=[
-                Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
-            ],
+            from_image_syft=Path(
+                "tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json"
+            ),
+            from_source_syft=None,
             from_hermeto=None,
             metadata_path=Path(
                 "tests/data/buildprobe_metadata/metadata_single_stage_base_with_extra_image_no_builder.yaml"
@@ -449,11 +433,10 @@ def test_case_cyclonedx_with_additional() -> GenerateOciImageTestCase:
             metadata_path=Path(
                 "tests/data/buildprobe_metadata/metadata_single_stage_base_and_extra_image_no_builder.yaml"
             ),
-            from_syft=[
-                Path(
-                    "tests/sbom/test_merge_data/cyclonedx/syft-sboms/pip-e2e-test.bom.json"
-                )
-            ],
+            from_image_syft=Path(
+                "tests/sbom/test_merge_data/cyclonedx/syft-sboms/pip-e2e-test.bom.json"
+            ),
+            from_source_syft=None,
             from_hermeto=None,
         ),
         expected_sbom_path=Path(
