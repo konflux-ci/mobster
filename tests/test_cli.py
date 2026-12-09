@@ -60,12 +60,14 @@ def test_parse_concurrency(value: str, expected: int | type) -> None:
 @pytest.mark.parametrize(
     ["command", "success"],
     [
-        (
+        pytest.param(
             [
                 "generate",
                 "oci-image",
-                "--from-syft",
+                "--from-image-syft",
                 "foo",
+                "--from-source-syft",
+                "source",
                 "--from-hermeto",
                 "bar",
                 "--image-pullspec",
@@ -77,10 +79,76 @@ def test_parse_concurrency(value: str, expected: int | type) -> None:
                 "--contextualize",
             ],
             True,
+            id="valid command",
         ),
-        (["generate", "oci-image", "--metadata-path", "metadata.yaml"], False),
-        (["generate", "oci-image", "--image-pullspec", "quay.io/foo/bar:spam"], False),
-        (["generate", "oci-image", "--image-digest", "sha256:" + "a" * 64], False),
+        pytest.param(
+            [
+                "generate",
+                "oci-image",
+                "--from-image-syft",
+                "image-syft.json",
+                "--image-digest",
+                "sha256:" + "a" * 64,
+            ],
+            False,
+            id="requires image pullspec",
+        ),
+        pytest.param(
+            [
+                "generate",
+                "oci-image",
+                "--from-image-syft",
+                "image-syft.json",
+                "--image-pullspec",
+                "quay.io/foo/bar:spam",
+            ],
+            False,
+            id="requires image digest",
+        ),
+        pytest.param(
+            [
+                "generate",
+                "oci-image",
+                "--from-hermeto",
+                "hermeto.json",
+                "--image-pullspec",
+                "quay.io/foo/bar:spam",
+                "--image-digest",
+                "sha256:" + "a" * 64,
+            ],
+            True,
+            id="scans final image when only Hermeto is provided",
+        ),
+        pytest.param(
+            [
+                "generate",
+                "oci-image",
+                "--from-source-syft",
+                "source.json",
+                "--image-pullspec",
+                "quay.io/foo/bar:spam",
+                "--image-digest",
+                "sha256:" + "a" * 64,
+            ],
+            True,
+            id="scans final image when only source Syft is provided",
+        ),
+        pytest.param(
+            [
+                "generate",
+                "oci-image",
+                "--from-source-syft",
+                "source.json",
+                "--from-hermeto",
+                "hermeto.json",
+                "--image-pullspec",
+                "quay.io/foo/bar:spam",
+                "--image-digest",
+                "sha256:" + "a" * 64,
+            ],
+            True,
+            id="scans final image when source Syft and Hermeto are provided",
+        ),
     ],
 )
 def test_generate_oci_image_parser(command: list[str], success: bool) -> None:

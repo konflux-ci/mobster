@@ -49,7 +49,8 @@ ecosystem. To use those features, you need to install the following tools:
 ```bash
 # Generate an SBOM for an OCI image (merging Syft and Hermeto outputs)
 mobster generate --output sbom.json oci-image \
-  --from-syft syft-sbom.json \
+  --from-image-syft syft-sbom.json \
+  --from-hermeto hermeto-sbom.json \
   --image-pullspec registry.example.com/repo:tag \
   --image-digest sha256:<digest>
 
