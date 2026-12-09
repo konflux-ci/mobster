@@ -17,6 +17,7 @@ from spdx_tools.spdx.validation.document_validator import validate_full_spdx_doc
 from spdx_tools.spdx.writer.write_utils import convert
 
 import mobster.utils
+from mobster import syft
 from mobster.cmd.generate.base import GenerateCommandWithOutputTypeSelector
 from mobster.cmd.generate.oci_image.add_image import extend_sbom_with_image_reference
 from mobster.cmd.generate.oci_image.contextual_sbom.builder import (
@@ -148,11 +149,17 @@ class GenerateOciImageCommand(GenerateCommandWithOutputTypeSelector):
         self,
     ) -> Document | CycloneDX1BomWrapper:
         """
-        Handles the input SBOM files, merging them if necessary.
+        Handles the input SBOM files, scanning the component image with Syft
+        when no final-image Syft SBOM is provided, and merging inputs if necessary.
         Returns:
             Merged/loaded SBOM object.
         """
-        image_syft_sbom = mobster.utils.load_file_to_dict(self.cli_args.from_image_syft)
+        if self.cli_args.from_image_syft is not None:
+            image_syft_sbom = mobster.utils.load_file_to_dict(
+                self.cli_args.from_image_syft
+            )
+        else:
+            image_syft_sbom = await syft.scan_image(self.cli_args.image_pullspec)
 
         source_syft_sbom = None
         if self.cli_args.from_source_syft is not None:

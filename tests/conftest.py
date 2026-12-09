@@ -329,10 +329,7 @@ def test_case_spdx_without_hermeto_without_additional() -> GenerateOciImageTestC
 
 @pytest.fixture()
 def test_case_spdx_image_and_source_syft() -> GenerateOciImageTestCase:
-    """
-    Test case with SPDX format, multiple syft BOMs, and no base image digest
-    content.
-    """
+    """Test case with SPDX final-image and source-repository Syft SBOMs."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
             image_pullspec="quay.io/foobar/examplecontainer:v10",

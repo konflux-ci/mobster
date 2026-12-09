@@ -226,6 +226,14 @@ async def test_GenerateOciImageCommand__soft_validate_content_cdx(
     [
         # final-image Syft only
         (Path("image.json"), None, None, "load_syft"),
+        # Scan final image with Syft when no SBOM file is supplied
+        (None, None, None, "scan_image"),
+        # Scan final image with Syft before merging source Syft
+        (None, Path("source.json"), None, "merge"),
+        # Scan final image with Syft before merging Hermeto
+        (None, None, Path("hermeto.json"), "merge"),
+        # Scan final image with Syft before merging source Syft and Hermeto
+        (None, Path("source.json"), Path("hermeto.json"), "merge"),
         # final-image Syft + source Syft
         (Path("image.json"), Path("source.json"), None, "merge"),
         # final-image Syft + Hermeto
@@ -245,20 +253,23 @@ async def test_GenerateOciImageCommand__soft_validate_content_cdx(
 @patch("mobster.cmd.generate.oci_image.load_dict_to_sbom")
 @patch("mobster.utils.load_file_to_dict")
 @patch("mobster.cmd.generate.oci_image.merge_sboms")
+@patch("mobster.cmd.generate.oci_image.syft.scan_image")
 async def test_GenerateOciImageCommand__handle_bom_inputs(
+    mock_scan_image: AsyncMock,
     mock_merge: MagicMock,
     mock_load_file_to_dict: MagicMock,
     mock_load_dict_to_sbom: MagicMock,
     mock_load_hermeto_sbom: AsyncMock,
-    image_syft_bom: Path,
+    image_syft_bom: Path | None,
     source_syft_bom: Path | None,
     hermeto_bom: Path | None,
-    expected_action: Literal["load_syft", "merge"],
+    expected_action: Literal["load_syft", "scan_image", "merge"],
 ) -> None:
     command = GenerateOciImageCommand(MagicMock())
     command.cli_args.from_hermeto = hermeto_bom
     command.cli_args.from_image_syft = image_syft_bom
     command.cli_args.from_source_syft = source_syft_bom
+    command.cli_args.image_pullspec = "quay.io/example/component:latest"
     mock_image_syft_data = MagicMock(name="image_syft_data")
     mock_source_syft_data = MagicMock(name="source_syft_data")
     mock_hermeto_data = MagicMock(name="hermeto_data")
@@ -274,8 +285,14 @@ async def test_GenerateOciImageCommand__handle_bom_inputs(
     mock_load_dict_to_sbom.side_effect = lambda sbom, append_mobster=False: sbom
     mock_load_hermeto_sbom.return_value = mock_hermeto_data
     mock_merge.return_value = mock_merged_data
+    mock_scan_image.return_value = mock_image_syft_data
 
     result = await command._handle_bom_inputs()
+
+    if image_syft_bom is None:
+        mock_scan_image.assert_awaited_once_with(command.cli_args.image_pullspec)
+    else:
+        mock_scan_image.assert_not_awaited()
 
     if expected_action == "load_syft":
         assert hermeto_bom is None
@@ -286,6 +303,15 @@ async def test_GenerateOciImageCommand__handle_bom_inputs(
         mock_merge.assert_not_called()
         return
 
+    if expected_action == "scan_image":
+        mock_load_dict_to_sbom.assert_called_once_with(
+            mock_image_syft_data, append_mobster=True
+        )
+        assert result == mock_image_syft_data
+        mock_load_file_to_dict.assert_not_called()
+        mock_merge.assert_not_called()
+        return
+
     syft_boms_dict = [mock_image_syft_data]
     if source_syft_bom:
         syft_boms_dict.append(mock_source_syft_data)
@@ -293,7 +319,9 @@ async def test_GenerateOciImageCommand__handle_bom_inputs(
 
     mock_merge.assert_called_once_with(syft_boms_dict, hermeto_bom_dict)
     assert result == mock_merged_data
-    mock_load_file_to_dict.assert_called()
+    assert mock_load_file_to_dict.call_count == sum(
+        path is not None for path in (image_syft_bom, source_syft_bom)
+    )
     if hermeto_bom:
         mock_load_hermeto_sbom.assert_awaited_once()
 

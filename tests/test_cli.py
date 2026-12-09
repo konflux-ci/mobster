@@ -116,8 +116,8 @@ def test_parse_concurrency(value: str, expected: int | type) -> None:
                 "--image-digest",
                 "sha256:" + "a" * 64,
             ],
-            False,
-            id="requires final image Syft - only Hermeto is provided",
+            True,
+            id="scans final image when only Hermeto is provided",
         ),
         pytest.param(
             [
@@ -130,8 +130,8 @@ def test_parse_concurrency(value: str, expected: int | type) -> None:
                 "--image-digest",
                 "sha256:" + "a" * 64,
             ],
-            False,
-            id="requires final image Syft - only source Syft is provided",
+            True,
+            id="scans final image when only source Syft is provided",
         ),
         pytest.param(
             [
@@ -146,8 +146,8 @@ def test_parse_concurrency(value: str, expected: int | type) -> None:
                 "--image-digest",
                 "sha256:" + "a" * 64,
             ],
-            False,
-            id="requires final image Syft - only source Syft and Hermeto are provided",
+            True,
+            id="scans final image when source Syft and Hermeto are provided",
         ),
     ],
 )
