@@ -21,9 +21,11 @@ def test_imagedata_to_image_digest() -> None:
 
 
 def test_imagedata_to_image_tag_and_digest() -> None:
-    """Test that ImageData can convert a pullspec with a (redundant) digest."""
-    image_data = ImageData(pullspec=f"example.com/foo:bar@{DIGEST}", digest=DIGEST)
+    """Preserve a digest-qualified pullspec while converting it to an Image."""
+    pullspec = f"example.com/foo:bar@{DIGEST}"
+    image_data = ImageData(pullspec=pullspec, digest=DIGEST)
     image = image_data.to_image()
     assert image.repository == "example.com/foo"
     assert image.tag == "bar"
     assert image.digest == DIGEST
+    assert image_data.pullspec == pullspec
