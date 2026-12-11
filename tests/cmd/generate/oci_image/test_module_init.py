@@ -656,6 +656,60 @@ async def test_additional_base_image_merges_with_metadata_extra_images(
 
 
 @pytest.mark.asyncio
+async def test_mobster_preserves_same_tag_images_with_distinct_digests(
+    test_case_spdx_with_extra_image: GenerateOciImageTestCase,
+) -> None:
+    """Preserve the extra-image role and base images with the same tag but distinct
+    digests."""
+    builder_base_digest = "sha256:" + "a" * 64
+    final_base_digest = "sha256:" + "b" * 64
+    extra_image_digest = "sha256:" + "c" * 64
+    test_case_spdx_with_extra_image.args.metadata_path = Path(
+        "tests/data/buildprobe_metadata/"
+        "metadata_multistage_same_tag_different_digests.yaml"
+    )
+
+    sbom = await GenerateOciImageCommand(test_case_spdx_with_extra_image.args).execute()
+    sbom_dict = await GenerateOciImageCommand.dump_sbom_to_dict(sbom)
+
+    def image_spdx_id_for_digest(digest: str) -> str:
+        """Return the SPDX ID of an image package with the given OCI digest."""
+        digest_hash = digest.removeprefix("sha256:")
+        return str(
+            next(
+                package["SPDXID"]
+                for package in sbom_dict["packages"]
+                if package["SPDXID"].startswith("SPDXRef-image-")
+                and any(
+                    checksum["checksumValue"] == digest_hash
+                    for checksum in package.get("checksums", [])
+                )
+            )
+        )
+
+    builder_base_image_id = image_spdx_id_for_digest(builder_base_digest)
+    final_base_image_id = image_spdx_id_for_digest(final_base_digest)
+    extra_image_id = image_spdx_id_for_digest(extra_image_digest)
+
+    component_id = next(
+        relationship
+        for relationship in sbom_dict["relationships"]
+        if relationship["relationshipType"] == "DESCENDANT_OF"
+        and relationship["relatedSpdxElement"] == final_base_image_id
+    )["spdxElementId"]
+    assert {
+        "spdxElementId": builder_base_image_id,
+        "relationshipType": "BUILD_TOOL_OF",
+        "relatedSpdxElement": component_id,
+    } in sbom_dict["relationships"]
+    assert {
+        "spdxElementId": extra_image_id,
+        "relationshipType": "BUILD_TOOL_OF",
+        "relatedSpdxElement": component_id,
+    } in sbom_dict["relationships"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "test_case",
     [
