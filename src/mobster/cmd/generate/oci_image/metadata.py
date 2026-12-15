@@ -12,12 +12,16 @@ class ImageData(BaseModel):
     digest: str = Field(pattern=DIGEST_PATTERN)
 
     def to_image(self, arch: str | None = None) -> Image:
-        """Convert to an Image without modifying the metadata pullspec."""
+        """Convert to a Mobster image."""
         pullspec_without_digest = str(self.pullspec).split("@", 1)[0]
+
+        # If the pullspec has a tag, use the helper to split repository and tag.
         if ":" in pullspec_without_digest:
             return Image.from_image_index_url_and_digest(
                 pullspec_without_digest, self.digest, arch
             )
+
+        # Otherwise, initialize the image directly.
         return Image(pullspec_without_digest, self.digest, arch=arch)
 
 
