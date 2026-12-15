@@ -27,6 +27,38 @@ from mobster.utils import run_async_subprocess
 LOGGER = logging.getLogger(__name__)
 
 
+def _image_identity(image: Image) -> str:
+    """Return the canonical identity of a resolved image."""
+    return image.purl_str()
+
+
+def _should_add_last_image_as_build_tool(
+    base_image_refs: list[str | None], base_images: dict[str, Image]
+) -> bool:
+    """Return whether the last image package requires a BUILD_TOOL_OF relationship."""
+    parent_ref = base_image_refs[-1]
+    if parent_ref is None:
+        # A final FROM scratch stage has no parent or DESCENDANT_OF relationship.
+        # Its preceding image, is retained only as a build tool.
+        return True
+
+    parent_image = base_images.get(parent_ref)
+    if parent_image is None:
+        # An unresolved parent cannot safely be matched to a builder image.
+        return False
+
+    parent_identity = _image_identity(parent_image)
+    for builder_ref in base_image_refs[:-1]:
+        if builder_ref is None:
+            # A builder FROM scratch stage has no image identity to compare.
+            continue
+        builder_image = base_images.get(builder_ref)
+        if builder_image and _image_identity(builder_image) == parent_identity:
+            # The resolved repository, digest, and architecture identify one image.
+            return True
+    return False
+
+
 async def get_digest_for_image_ref(image_ref: str, arch: Any = None) -> str | None:
     """
     Fetches the digest of a pullspec using oras.
@@ -218,7 +250,9 @@ async def _get_images_and_their_annotations(
         multiple annotations will be present.
     """
     tuples_of_images_and_annotations: list[tuple[Image, list[dict[str, str]]]] = []
-    already_used_base_images: set[str] = set()
+    images_and_annotations_by_identity: dict[
+        str, tuple[Image, list[dict[str, str]]]
+    ] = {}
     last_ans_ref = None
     for index, image_ref in enumerate(base_images_refs):
         if not image_ref:
@@ -234,32 +268,25 @@ async def _get_images_and_their_annotations(
             )
             continue
         if index == len(base_images_refs) - 1:
-            component_annotation = IS_BASE_IMAGE_ANNOTATION
+            image_annotation = IS_BASE_IMAGE_ANNOTATION
         else:
-            component_annotation = {
+            image_annotation = {
                 "name": "konflux:container:is_builder_image:for_stage",
                 "value": str(index),
             }
 
-        # If the base image is used in multiple stages
-        # then instead of adding another component
-        # only additional property is added to the existing component
-        digest = image_obj.digest
-        if digest not in already_used_base_images:
-            tuples_of_images_and_annotations.append((image_obj, []))
-        # Add the annotation to the component
+        # If the image is used in multiple stages,
+        # add another role annotation instead of another image package.
+        image_identity = _image_identity(image_obj)
+        image_and_annotations = images_and_annotations_by_identity.get(image_identity)
+        if image_and_annotations is None:
+            image_and_annotations = (image_obj, [])
+            images_and_annotations_by_identity[image_identity] = image_and_annotations
+            tuples_of_images_and_annotations.append(image_and_annotations)
+        # Add the annotation to the image package
         # (same image can be used for multiple stages)
-        already_present_component: tuple[Image, list[dict[str, str]]] = next(
-            # We suppress a pylint warning because the closure is not stored anywhere
-            # so rewriting its reference does not cause troubles here
-            filter(
-                lambda x: x[0].digest == digest,  # pylint: disable=cell-var-from-loop
-                tuples_of_images_and_annotations,  # pylint: enable=cell-var-from-loop
-            )
-        )
-        already_present_component[1].append(component_annotation)
-        already_used_base_images.add(digest)
-        last_ans_ref = already_present_component
+        image_and_annotations[1].append(image_annotation)
+        last_ans_ref = image_and_annotations
     # Ensure that the parent image is the last item in the list,
     # it was last in the list `base_images_refs`, but could have
     # occurred multiple times
@@ -358,6 +385,9 @@ async def _extend_spdx_with_base_images(
     sbom.packages.extend(packages)
     sbom.annotations.extend(annotations)
     root_spdxids = await find_spdx_root_packages_spdxid(sbom)
+    last_image_is_a_build_tool = _should_add_last_image_as_build_tool(
+        base_image_refs, base_images
+    )
     for root_spdxid in root_spdxids:
         for package in packages[:-1]:
             # Those are builder images
@@ -371,7 +401,7 @@ async def _extend_spdx_with_base_images(
         # Check if the parent is also used as a build tool
         # (or if building from scratch, where the last package would also need
         # to be counted as a build tool)
-        if base_image_refs[-1] in base_image_refs[:-1] or base_image_refs[-1] is None:
+        if last_image_is_a_build_tool:
             sbom.relationships.append(
                 Relationship(
                     spdx_element_id=packages[-1].spdx_id,

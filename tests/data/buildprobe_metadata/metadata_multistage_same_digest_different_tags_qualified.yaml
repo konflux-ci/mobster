@@ -1,0 +1,14 @@
+---
+image:
+  pullspec: quay.io/foobar/examplecontainer:v10
+  digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+
+base_image:
+  pullspec: quay.io/example/base:runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+builder_base_images:
+  - pullspec: quay.io/example/base:builder@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+extra_images: []

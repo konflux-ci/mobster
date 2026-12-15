@@ -11,6 +11,4 @@ builder_base_images:
   - pullspec: quay.io/example/base:latest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
-extra_images:
-  - pullspec: quay.io/example/extra:latest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-    digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+extra_images: []
