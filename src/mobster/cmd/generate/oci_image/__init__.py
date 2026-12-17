@@ -51,7 +51,7 @@ from mobster.error import (
 from mobster.image import Image
 from mobster.log import log_elapsed
 from mobster.sbom.cyclonedx_wrapper import CycloneDX1BomWrapper
-from mobster.sbom.load import load_dict_to_sbom, load_file_to_sbom
+from mobster.sbom.load import load_dict_to_sbom
 from mobster.sbom.merge import merge_sboms
 from mobster.sbom.spdx import normalize_and_load_sbom
 
@@ -149,45 +149,35 @@ class GenerateOciImageCommand(GenerateCommandWithOutputTypeSelector):
         self,
     ) -> Document | CycloneDX1BomWrapper:
         """
-        Handles the input SBOM files, merging them if necessary.
+        Handles the input SBOM files, scanning the component image with Syft
+        when no final-image Syft SBOM is provided, and merging inputs if necessary.
         Returns:
             Merged/loaded SBOM object.
-        Raises:
-            ArgumentError: If neither Syft nor Hermeto SBOMs are provided.
         """
-        if (
-            self.cli_args.from_hermeto is None
-            and self.cli_args.from_syft is None
-            and self.cli_args.image_pullspec is None
-            and self.cli_args.metadata_path is None
-        ):
-            raise ArgumentError(
-                None,
-                "At least one of --from-syft, --from-hermeto, --image-pullspec, "
-                "or --metadata-path must be provided",
+        if self.cli_args.from_image_syft is not None:
+            image_syft_sbom = mobster.utils.load_file_to_dict(
+                self.cli_args.from_image_syft
             )
-        pullspec = self.cli_args.image_pullspec
+        else:
+            image_syft_sbom = await syft.scan_image(self.cli_args.image_pullspec)
 
-        if self.cli_args.from_syft is not None:
-            # Merging Syft & Hermeto SBOMs
-            if len(self.cli_args.from_syft) > 1 or self.cli_args.from_hermeto:
-                syft_sboms = []
+        source_syft_sbom = None
+        if self.cli_args.from_source_syft is not None:
+            source_syft_sbom = mobster.utils.load_file_to_dict(
+                self.cli_args.from_source_syft
+            )
 
-                for path in self.cli_args.from_syft:
-                    syft_sboms.append(mobster.utils.load_file_to_dict(path))
-
-                hermeto_sbom = None
-                if self.cli_args.from_hermeto:
-                    hermeto_sbom = await self._load_and_filter_hermeto_sbom()
-
-                return merge_sboms(syft_sboms, hermeto_sbom)
-            return load_file_to_sbom(self.cli_args.from_syft[0], append_mobster=True)
+        hermeto_sbom = None
         if self.cli_args.from_hermeto is not None:
-            return load_dict_to_sbom(
-                await self._load_and_filter_hermeto_sbom(), append_mobster=True
-            )
+            hermeto_sbom = await self._load_and_filter_hermeto_sbom()
 
-        return load_dict_to_sbom(await syft.scan_image(pullspec), append_mobster=True)
+        if source_syft_sbom is None and hermeto_sbom is None:
+            return load_dict_to_sbom(image_syft_sbom, append_mobster=True)
+
+        syft_sboms = [image_syft_sbom]
+        if source_syft_sbom is not None:
+            syft_sboms.append(source_syft_sbom)
+        return merge_sboms(syft_sboms, hermeto_sbom)
 
     @staticmethod
     async def execute_parent_contextualization(

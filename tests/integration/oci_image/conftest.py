@@ -173,7 +173,7 @@ def run_mobster_generate(gdata: GenerateData) -> subprocess.CompletedProcess[byt
     if gdata.input_sbom_path is not None:
         cmd.extend(
             [
-                "--from-syft",
+                "--from-image-syft",
                 str(gdata.input_sbom_path),
             ]
         )

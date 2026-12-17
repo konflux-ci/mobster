@@ -363,7 +363,7 @@ def create_index_with_build_sbom(
                 lf("test_case_spdx_without_hermeto_without_additional"),
                 BOMFormat.SPDX_2_3,
             ),
-            (lf("test_case_spdx_multiple_syft"), BOMFormat.SPDX_2_3),
+            (lf("test_case_spdx_image_and_source_syft"), BOMFormat.SPDX_2_3),
             (lf("test_case_cyclonedx_with_additional"), BOMFormat.CDX_V1_6),
         ]
     ]
