@@ -231,6 +231,20 @@ def random_digest() -> str:
     return f"sha256:{digest_hash}"
 
 
+def get_image_spdx_ids_by_digest(sbom: dict[str, Any], digest: str) -> list[str]:
+    """Return SPDX IDs of image packages with the requested OCI digest."""
+    digest_hash = digest.removeprefix("sha256:")
+    return [
+        str(package["SPDXID"])
+        for package in sbom["packages"]
+        if str(package["SPDXID"]).startswith("SPDXRef-image-")
+        and any(
+            checksum["checksumValue"] == digest_hash
+            for checksum in package.get("checksums", [])
+        )
+    ]
+
+
 @pytest.fixture(scope="session")
 def sample1_parsed_dockerfile() -> dict[str, Any]:
     with open("tests/data/dockerfiles/sample1/parsed.json") as json_file:

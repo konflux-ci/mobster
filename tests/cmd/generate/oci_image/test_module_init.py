@@ -27,6 +27,7 @@ from tests.conftest import (
     GenerateOciImageTestCase,
     assert_cdx_sbom,
     assert_spdx_sbom,
+    get_image_spdx_ids_by_digest,
 )
 
 
@@ -653,6 +654,225 @@ async def test_additional_base_image_merges_with_metadata_extra_images(
     assert any("quay.io/extra/tooling" in p for p in purls), (
         "Additional base image from CLI not found in SBOM"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "metadata_path",
+    [
+        pytest.param(
+            Path(
+                "tests/data/buildprobe_metadata/"
+                "metadata_multistage_same_repo_tag_different_digests.yaml"
+            ),
+            id=(
+                "Builder and parent use the same repository and tag but point to "
+                "different digests."
+            ),
+        ),
+        pytest.param(
+            Path(
+                "tests/data/buildprobe_metadata/"
+                "metadata_multistage_same_repo_tag_missing_builder_digest.yaml"
+            ),
+            id=(
+                "Builder and parent use the same repository and tag. The builder "
+                "reference has no digest and resolves differently from the parent."
+            ),
+        ),
+    ],
+)
+async def test_mobster_preserves_same_repo_tag_images_with_distinct_digests(
+    test_case_spdx_without_hermeto_without_additional: GenerateOciImageTestCase,
+    metadata_path: Path,
+) -> None:
+    """The builder and parent share the same repository and tag.
+
+    Keep them distinct when their resolved digests differ.
+    """
+    builder_base_digest = "sha256:" + "a" * 64
+    parent_digest = "sha256:" + "b" * 64
+    test_case_spdx_without_hermeto_without_additional.args.metadata_path = metadata_path
+
+    sbom = await GenerateOciImageCommand(
+        test_case_spdx_without_hermeto_without_additional.args
+    ).execute()
+    sbom_dict = await GenerateOciImageCommand.dump_sbom_to_dict(sbom)
+
+    builder_base_image_ids = get_image_spdx_ids_by_digest(
+        sbom_dict, builder_base_digest
+    )
+    parent_image_ids = get_image_spdx_ids_by_digest(sbom_dict, parent_digest)
+    assert len(builder_base_image_ids) == 1, "Builder base image was not found"
+    assert len(parent_image_ids) == 1, "Parent image was not found"
+    builder_base_image_id = builder_base_image_ids[0]
+    parent_image_id = parent_image_ids[0]
+
+    descendant_of_relationship = next(
+        (
+            relationship
+            for relationship in sbom_dict["relationships"]
+            if relationship["relationshipType"] == "DESCENDANT_OF"
+            and relationship["relatedSpdxElement"] == parent_image_id
+        ),
+        None,
+    )
+    assert descendant_of_relationship is not None, (
+        "DESCENDANT_OF relationship between component and parent image was not found"
+    )
+    component_id = descendant_of_relationship["spdxElementId"]
+    assert {
+        "spdxElementId": builder_base_image_id,
+        "relationshipType": "BUILD_TOOL_OF",
+        "relatedSpdxElement": component_id,
+    } in sbom_dict["relationships"], (
+        "BUILD_TOOL_OF relationship between builder base image and component "
+        "was not found"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    [
+        "metadata_path",
+        "expected_image_package_count_for_builder_digest",
+        "builder_matches_parent",
+    ],
+    [
+        pytest.param(
+            Path(
+                "tests/data/buildprobe_metadata/"
+                "metadata_multistage_same_digest_different_tags.yaml"
+            ),
+            1,
+            True,
+            id=(
+                "Builder and parent use the same image, but referenced under "
+                "different tags. The builder reference in the Containerfile "
+                "omits the digest but still resolves during build to the "
+                "parent's digest. This results in a shared image package in "
+                "the SBOM."
+            ),
+        ),
+        pytest.param(
+            Path(
+                "tests/data/buildprobe_metadata/"
+                "metadata_multistage_same_digest_same_repo_tag.yaml"
+            ),
+            1,
+            True,
+            id=(
+                "Builder and parent use the same image, but only the parent "
+                "reference in the Containerfile includes a digest. The builder "
+                "resolves to the same digest as parent during the build. They "
+                "represent the same image, resulting in a single image package "
+                "in the SBOM."
+            ),
+        ),
+        pytest.param(
+            Path(
+                "tests/data/buildprobe_metadata/"
+                "metadata_multistage_same_digest_different_tags_qualified.yaml"
+            ),
+            1,
+            True,
+            id=(
+                "Builder and parent use the same image, but referenced under "
+                "different tags. Both digests are present in the Containerfile "
+                "references. Images with different tags point to the same "
+                "digest, resulting in a shared image package in the SBOM."
+            ),
+        ),
+        pytest.param(
+            Path(
+                "tests/data/buildprobe_metadata/"
+                "metadata_multistage_same_digest_same_repo_tag_qualified.yaml"
+            ),
+            1,
+            True,
+            id=(
+                "Builder and parent use the same fully qualified reference in the "
+                "Containerfile, resulting in a single image package in the SBOM."
+            ),
+        ),
+        pytest.param(
+            Path(
+                "tests/data/buildprobe_metadata/"
+                "metadata_multistage_same_digest_different_repositories.yaml"
+            ),
+            2,
+            False,
+            id=(
+                "Builder and parent point to the same digest but use different "
+                "repositories, resulting in separate image packages in the SBOM."
+            ),
+        ),
+    ],
+)
+async def test_mobster_preserves_image_identity_and_roles(
+    test_case_spdx_without_hermeto_without_additional: GenerateOciImageTestCase,
+    metadata_path: Path,
+    expected_image_package_count_for_builder_digest: int,
+    builder_matches_parent: bool,
+) -> None:
+    """
+    Preserve builder and parent roles for references with a shared digest.
+
+    Images from the same repository are merged when their resolved digest is the
+    same. Images from different repositories remain distinct.
+    """
+    builder_digest = "sha256:" + "a" * 64
+    test_case_spdx_without_hermeto_without_additional.args.metadata_path = metadata_path
+
+    sbom = await GenerateOciImageCommand(
+        test_case_spdx_without_hermeto_without_additional.args
+    ).execute()
+    sbom_dict = await GenerateOciImageCommand.dump_sbom_to_dict(sbom)
+
+    builder_image_ids = get_image_spdx_ids_by_digest(sbom_dict, builder_digest)
+    assert len(builder_image_ids) == expected_image_package_count_for_builder_digest, (
+        "Expected "
+        f"{expected_image_package_count_for_builder_digest} image package(s) "
+        f"with the builder digest, found {len(builder_image_ids)}"
+    )
+    descendant_relationships = [
+        relationship
+        for relationship in sbom_dict["relationships"]
+        if relationship["relationshipType"] == "DESCENDANT_OF"
+    ]
+    assert len(descendant_relationships) == 1, (
+        "Expected one DESCENDANT_OF relationship from the component to the parent image"
+    )
+    descendant_relationship = descendant_relationships[0]
+    builder_relationships = [
+        relationship
+        for relationship in sbom_dict["relationships"]
+        if relationship["relationshipType"] == "BUILD_TOOL_OF"
+        and relationship["spdxElementId"] in builder_image_ids
+    ]
+    assert len(builder_relationships) == 1, (
+        "Expected one BUILD_TOOL_OF relationship from the builder image to the "
+        "component"
+    )
+    builder_relationship = builder_relationships[0]
+
+    assert (
+        builder_relationship["relatedSpdxElement"]
+        == descendant_relationship["spdxElementId"]
+    ), "BUILD_TOOL_OF relationship does not point to the component"
+
+    builder_image_id = builder_relationship["spdxElementId"]
+    parent_image_id = descendant_relationship["relatedSpdxElement"]
+    if builder_matches_parent:
+        assert builder_image_id == parent_image_id, (
+            "Builder and parent resolve to the same image but are separate SBOM "
+            "packages"
+        )
+    else:
+        assert builder_image_id != parent_image_id, (
+            "Builder and parent use distinct repositories but were merged into one "
+            "SBOM package"
+        )
 
 
 @pytest.mark.asyncio

@@ -171,6 +171,105 @@ async def test_get_objects_for_base_images(
             ],
             id="4 Stages, Stage 1 is FROM SCRATCH and 4th Stage is the same as Stage 0",
         ),
+        pytest.param(
+            ["quay.io/example/image:builder", "quay.io/example/image:runtime"],
+            {
+                "quay.io/example/image:builder": Image.from_image_index_url_and_digest(
+                    "quay.io/example/image:builder", "sha256:1"
+                ),
+                "quay.io/example/image:runtime": Image.from_image_index_url_and_digest(
+                    "quay.io/example/image:runtime", "sha256:1"
+                ),
+            },
+            [
+                (
+                    Image.from_image_index_url_and_digest(
+                        "quay.io/example/image:builder", "sha256:1"
+                    ),
+                    [
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "0",
+                        },
+                        {"name": "konflux:container:is_base_image", "value": "true"},
+                    ],
+                )
+            ],
+            id="Builder and parent use different tags for the same resolved image",
+        ),
+        pytest.param(
+            [
+                "quay.io/example/builder:latest",
+                "quay.io/example/builder:latest",
+                "quay.io/example/parent:latest",
+            ],
+            {
+                "quay.io/example/builder:latest": Image.from_image_index_url_and_digest(
+                    "quay.io/example/builder:latest", "sha256:1"
+                ),
+                "quay.io/example/parent:latest": Image.from_image_index_url_and_digest(
+                    "quay.io/example/parent:latest", "sha256:2"
+                ),
+            },
+            [
+                (
+                    Image.from_image_index_url_and_digest(
+                        "quay.io/example/builder:latest", "sha256:1"
+                    ),
+                    [
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "0",
+                        },
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "1",
+                        },
+                    ],
+                ),
+                (
+                    Image.from_image_index_url_and_digest(
+                        "quay.io/example/parent:latest", "sha256:2"
+                    ),
+                    [{"name": "konflux:container:is_base_image", "value": "true"}],
+                ),
+            ],
+            id="Builder image is reused by two builder stages",
+        ),
+        pytest.param(
+            [
+                "quay.io/example/image:builder",
+                "quay.io/example/image:builder",
+                "quay.io/example/image:runtime",
+            ],
+            {
+                "quay.io/example/image:builder": Image.from_image_index_url_and_digest(
+                    "quay.io/example/image:builder", "sha256:1"
+                ),
+                "quay.io/example/image:runtime": Image.from_image_index_url_and_digest(
+                    "quay.io/example/image:runtime", "sha256:1"
+                ),
+            },
+            [
+                (
+                    Image.from_image_index_url_and_digest(
+                        "quay.io/example/image:builder", "sha256:1"
+                    ),
+                    [
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "0",
+                        },
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "1",
+                        },
+                        {"name": "konflux:container:is_base_image", "value": "true"},
+                    ],
+                )
+            ],
+            id="Two builder stages and the parent use the same resolved image",
+        ),
     ],
 )
 async def test__get_images_and_their_annotations(
