@@ -29,3 +29,23 @@ def test_imagedata_to_image_tag_and_digest() -> None:
     assert image.tag == "bar"
     assert image.digest == DIGEST
     assert image_data.pullspec == pullspec
+
+
+def test_imagedata_to_image_registry_port_no_tag() -> None:
+    """Registry port colon must not be mistaken for a tag separator."""
+    image_data = ImageData(
+        pullspec=f"localhost:5000/namespace/repo@{DIGEST}", digest=DIGEST
+    )
+    image = image_data.to_image()
+    assert image.repository == "localhost:5000/namespace/repo"
+    assert image.tag is None
+    assert image.digest == DIGEST
+
+
+def test_imagedata_to_image_registry_port_with_tag() -> None:
+    """When a registry port and tag are both present, the tag is extracted."""
+    image_data = ImageData(pullspec=f"localhost:5000/repo:v1@{DIGEST}", digest=DIGEST)
+    image = image_data.to_image()
+    assert image.repository == "localhost:5000/repo"
+    assert image.tag == "v1"
+    assert image.digest == DIGEST
