@@ -16,7 +16,9 @@ class ImageData(BaseModel):
         pullspec_without_digest = str(self.pullspec).split("@", 1)[0]
 
         # If the pullspec has a tag, use the helper to split repository and tag.
-        if ":" in pullspec_without_digest:
+        # Check only the last path segment for a colon to avoid matching
+        # port separators in the registry (e.g. localhost:5000/repo).
+        if ":" in pullspec_without_digest.rsplit("/", 1)[-1]:
             return Image.from_image_index_url_and_digest(
                 pullspec_without_digest, self.digest, arch
             )
