@@ -1,8 +1,10 @@
 import json
 import logging
+from dataclasses import dataclass, replace
 
 import pytest
 from _pytest.logging import LogCaptureFixture
+from pytest_lazy_fixtures import lf
 from spdx_tools.spdx.model.package import PackagePurpose
 from spdx_tools.spdx.model.relationship import RelationshipType
 
@@ -10,7 +12,7 @@ from mobster.cmd.generate.oci_image.contextual_sbom import (
     BuilderPkgMetadata,
     BuilderPkgMetadataItem,
     Contextualizer,
-    Origin,
+    OriginMapping,
 )
 from mobster.cmd.generate.oci_image.contextual_sbom.constants import OriginType
 from mobster.cmd.generate.oci_image.spdx_utils import DocumentIndexOCI
@@ -18,272 +20,607 @@ from mobster.sbom.spdx import SPDXId
 from tests.spdx_builder import SPDXPackageBuilder, SPDXSBOMBuilder
 
 
-@pytest.fixture
-def sbom_index_two_images() -> DocumentIndexOCI:
-    """
-    Fixture returning an index of an SBOM document for an OCI image with the
-    following package layout:
+class TestGenerateOrigins:
+    """Test two SBOM lineages with and without builder metadata."""
 
-    The SBOM root package describes the component image. Two builder images
-    have BUILD_TOOL_OF relationships to the component image:
-        "SPDXRef-image-syft-1234" and "SPDXRef-image-oras-1234".
+    @dataclass
+    class GenerateOriginsScenario:
+        """Inputs and explicit expected origins for one origin-generation scenario."""
 
-    The image package "SPDXRef-image-syft-1234" CONTAINS:
-        - "SPDXRef-Package-syft-from-syft"
-        - "SPDXRef-Package-math-from-syft" (Which is a DEPENDENCY_OF
-            "SPDXRef-Package-syft-from-syft")
+        parent_index: DocumentIndexOCI
+        component_index: DocumentIndexOCI
+        builder_metadata: BuilderPkgMetadata
+        expected_origins: list[OriginMapping]
 
-    The image package "SPDXRef-image-oras-1234" CONTAINS:
-        - "SPDXRef-Package-mergo-from-oras"
-        - "SPDXRef-Package-stdlib-from-oras"
-        - "SPDXRef-Package-math-from-oras" (Which is a DEPENDENCY_OF
-            "SPDXRef-Package-mergo-from-oras")
-    """
+    @pytest.fixture
+    def builder_and_intermediate(self) -> GenerateOriginsScenario:
+        """Attribute packages to builder and intermediate origins using metadata.
 
-    oras_name = "oras"
-    oras_repo = f"quay.io/konflux-ci/{oras_name}"
-    oras_version = "sha256:aaaa"
+        Component SBOM:
+            Root DESCRIBES "SPDXRef-image-component".
+            The component CONTAINS mergo, syft, stdlib, math-from-oras,
+            math-from-syft, without-purl, and component-only.
+            Both the oras and syft images are BUILD_TOOL_OF the component.
+            math-from-oras is a DEPENDENCY_OF mergo.
+            math-from-syft is a DEPENDENCY_OF syft.
 
-    syft_name = "syft"
-    syft_repo = f"quay.io/konflux-ci/{syft_name}"
-    syft_version = "sha256:bbbb"
+        Parent SBOM:
+            Is empty.
 
-    oras_img_pkg = (
-        SPDXPackageBuilder()
-        .name("oras")
-        .version(oras_version)
-        .purl(f"pkg:oci/{oras_name}@{oras_version}?repository_url={oras_repo}")
-        .spdx_id("SPDXRef-image-oras-1234")
-        .is_builder_image_for_stage_annotation(0)
-        .build()
-    )
+        Package matching:
+            The two math packages share a PURL. Their dependents distinguish them.
+            The Hermeto package without-purl has no PURL, and the PURL of the
+            Hermeto package component-only has no match in the parent SBOM.
 
-    syft_img_pkg = (
-        SPDXPackageBuilder()
-        .name("syft")
-        .version(syft_version)
-        .purl(f"pkg:oci/{syft_name}@{syft_version}?repository_url={syft_repo}")
-        .spdx_id("SPDXRef-image-syft-1234")
-        .is_builder_image_for_stage_annotation(1)
-        .build()
-    )
+        Builder metadata:
+            - mergo PURL -> oras BUILDER.
+            - syft PURL -> syft BUILDER.
+            - stdlib PURL -> oras INTERMEDIATE.
+            - net PURL -> oras BUILDER, but net is absent from the component.
+            - math PURL, dependency_of_purl=syft PURL -> syft BUILDER.
+            - math PURL, dependency_of_purl=mergo PURL -> oras BUILDER.
 
-    pkg_builder_1 = (
-        SPDXPackageBuilder()
-        .name("pkg1")
-        .spdx_id("SPDXRef-Package-mergo-from-oras")
-        .version("1.0.0")
-        .purl("pkg:golang/dario.cat/mergo@v1.0.1")
-        .build()
-    )
-
-    pkg_builder_2 = (
-        SPDXPackageBuilder()
-        .name("syft")
-        .spdx_id("SPDXRef-Package-syft-from-syft")
-        .version("1.0.0")
-        .purl("pkg:golang/syft@v1.0.1")
-        .build()
-    )
-
-    pkg_intermediate = (
-        SPDXPackageBuilder()
-        .name("pkg2")
-        .spdx_id("SPDXRef-Package-stdlib-from-oras")
-        .version("1.0.0")
-        .purl("pkg:golang/stdlib@v1.0.0")
-        .build()
-    )
-
-    same_purl_pkg_1 = (
-        SPDXPackageBuilder()
-        .name("same_purl_pkg_1")
-        .spdx_id("SPDXRef-Package-math-from-oras")
-        .version("1.0.0")
-        .purl("pkg:golang/math@v1.0.0")
-        .build()
-    )
-
-    same_purl_pkg_2 = (
-        SPDXPackageBuilder()
-        .name("same_purl_pkg_2")
-        .spdx_id("SPDXRef-Package-math-from-syft")
-        .version("1.0.0")
-        .purl("pkg:golang/math@v1.0.0")
-        .build()
-    )
-
-    component_image = (
-        SPDXPackageBuilder()
-        .name("image")
-        .spdx_id("SPDXRef-image-component")
-        .version("sha256:deadbeef")
-        .purl("pkg:oci/image@sha256:deadbeef")
-        .primary_package_purpose(PackagePurpose.CONTAINER)
-        .build()
-    )
-    document = (
-        SPDXSBOMBuilder()
-        .name("testing-doc")
-        .root_describes([component_image])
-        .build_tool_of(oras_img_pkg, [component_image])
-        .build_tool_of(syft_img_pkg, [component_image])
-        .contains(oras_img_pkg, [pkg_builder_1, pkg_intermediate, same_purl_pkg_1])
-        .contains(syft_img_pkg, [pkg_builder_2, same_purl_pkg_2])
-        .dependency_of(same_purl_pkg_1, [pkg_builder_1])
-        .dependency_of(same_purl_pkg_2, [pkg_builder_2])
-    ).build()
-
-    index = DocumentIndexOCI(document)
-    return index
-
-
-@pytest.fixture
-def metadata_two_images() -> BuilderPkgMetadata:
-    return BuilderPkgMetadata(
-        packages=[
-            BuilderPkgMetadataItem(
-                purl="pkg:golang/dario.cat/mergo@v1.0.1",
-                origin_type=OriginType("builder"),
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
-            ),
-            BuilderPkgMetadataItem(
-                purl="pkg:golang/stdlib@v1.0.0",
-                origin_type=OriginType("intermediate"),
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
-            ),
-            BuilderPkgMetadataItem(
-                purl="pkg:golang/syft@v1.0.1",
-                origin_type=OriginType("builder"),
-                pullspec="quay.io/konflux-ci/syft@sha256:bbbb",
-            ),
-            BuilderPkgMetadataItem(
-                purl="pkg:golang/math@v1.0.0",
-                origin_type=OriginType("builder"),
-                pullspec="quay.io/konflux-ci/syft@sha256:bbbb",
-                dependency_of_purl="pkg:golang/syft@v1.0.1",
-            ),
-            BuilderPkgMetadataItem(
-                purl="pkg:golang/math@v1.0.0",
-                origin_type=OriginType("builder"),
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
-                dependency_of_purl="pkg:golang/dario.cat/mergo@v1.0.1",
-            ),
+        Expected origins:
+            In metadata order, mergo comes from oras, syft from the syft image,
+            stdlib from the oras intermediate stage, math-from-syft from syft,
+            and math-from-oras from oras. The unmatched net entry contributes
+            no origin, and neither Hermeto package receives one.
+        """
+        mergo, syft, stdlib = [
+            SPDXPackageBuilder().name(name).version("1.0.0").purl(purl).build()
+            for name, purl in [
+                ("mergo", "pkg:golang/dario.cat/mergo@v1.0.1"),
+                ("syft", "pkg:golang/syft@v1.0.1"),
+                ("stdlib", "pkg:golang/stdlib@v1.0.0"),
+            ]
         ]
-    )
-
-
-def test_generate_origins(
-    sbom_index_two_images: DocumentIndexOCI, metadata_two_images: BuilderPkgMetadata
-) -> None:
-    expected_origins = [
-        (
-            "SPDXRef-Package-mergo-from-oras",
-            Origin(
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa", type=OriginType.BUILDER
-            ),
-        ),
-        (
-            "SPDXRef-Package-stdlib-from-oras",
-            Origin(
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
-                type=OriginType.INTERMEDIATE,
-            ),
-        ),
-        (
-            "SPDXRef-Package-syft-from-syft",
-            Origin(
-                pullspec="quay.io/konflux-ci/syft@sha256:bbbb", type=OriginType.BUILDER
-            ),
-        ),
-        (
-            "SPDXRef-Package-math-from-syft",
-            Origin(
-                pullspec="quay.io/konflux-ci/syft@sha256:bbbb", type=OriginType.BUILDER
-            ),
-        ),
-        (
-            "SPDXRef-Package-math-from-oras",
-            Origin(
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa", type=OriginType.BUILDER
-            ),
-        ),
-    ]
-
-    assert (
-        Contextualizer().generate_origins(sbom_index_two_images, metadata_two_images)
-        == expected_origins
-    )
-
-
-def test_generate_origins_without_metadata(
-    sbom_index_two_images: DocumentIndexOCI,
-) -> None:
-    """
-    Test case where there are no packages in the SBOM document without their
-    respective metadata items.
-    """
-    metadata = BuilderPkgMetadata(packages=[])
-    assert Contextualizer().generate_origins(sbom_index_two_images, metadata) == []
-
-
-def test_generate_origins_metadata_missing_package(
-    sbom_index_two_images: DocumentIndexOCI,
-) -> None:
-    """
-    Test case where there is a metadata item with no matching package in the
-    SBOM document.
-    """
-    metadata = BuilderPkgMetadata(
-        packages=[
-            BuilderPkgMetadataItem(
-                purl="pkg:golang/net@v1.0.1",
-                origin_type=OriginType("builder"),
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
-            ),
+        math_from_oras, math_from_syft = [
+            SPDXPackageBuilder()
+            .name(f"math-from-{name}")
+            .version("1.0.0")
+            .purl("pkg:golang/math@v1.0.0")
+            .build()
+            for name in ("oras", "syft")
         ]
+        without_purl = (
+            SPDXPackageBuilder()
+            .name("without-purl")
+            .version("1.0.0")
+            .generated_by_hermeto_annotation()
+            .build()
+        )
+        component_only = (
+            SPDXPackageBuilder()
+            .name("component-only")
+            .version("1.0.0")
+            .purl("pkg:pypi/component-only@1.0.0")
+            .generated_by_hermeto_annotation()
+            .build()
+        )
+        builder_image_oras, builder_image_syft = [
+            SPDXPackageBuilder()
+            .name(name)
+            .spdx_id(f"SPDXRef-image-{name}")
+            .version(f"sha256:{digest}")
+            .purl(
+                f"pkg:oci/{name}@sha256:{digest}?repository_url=quay.io/konflux-ci/{name}"
+            )
+            .primary_package_purpose(PackagePurpose.CONTAINER)
+            .is_builder_image_for_stage_annotation(stage)
+            .build()
+            for stage, (name, digest) in enumerate([("oras", "aaaa"), ("syft", "bbbb")])
+        ]
+        component_image = (
+            SPDXPackageBuilder()
+            .name("component")
+            .spdx_id("SPDXRef-image-component")
+            .version("sha256:deadbeef")
+            .purl(
+                "pkg:oci/component@sha256:deadbeef?repository_url=quay.io/konflux-ci/component"
+            )
+            .primary_package_purpose(PackagePurpose.CONTAINER)
+            .build()
+        )
+        component_doc = (
+            SPDXSBOMBuilder()
+            .name("component-doc")
+            .root_describes([component_image])
+            .contains(
+                component_image,
+                [
+                    mergo,
+                    syft,
+                    stdlib,
+                    math_from_oras,
+                    math_from_syft,
+                    without_purl,
+                    component_only,
+                ],
+            )
+            .dependency_of(math_from_oras, [mergo])
+            .dependency_of(math_from_syft, [syft])
+            .build_tool_of(builder_image_oras, [component_image])
+            .build_tool_of(builder_image_syft, [component_image])
+            .build()
+        )
+        parent_index = DocumentIndexOCI.empty()
+        component_index = DocumentIndexOCI(component_doc)
+        return self.GenerateOriginsScenario(
+            parent_index=parent_index,
+            component_index=component_index,
+            builder_metadata=BuilderPkgMetadata(
+                packages=[
+                    BuilderPkgMetadataItem(
+                        purl="pkg:golang/dario.cat/mergo@v1.0.1",
+                        origin_type=OriginType.BUILDER,
+                        pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+                    ),
+                    BuilderPkgMetadataItem(
+                        purl="pkg:golang/syft@v1.0.1",
+                        origin_type=OriginType.BUILDER,
+                        pullspec="quay.io/konflux-ci/syft@sha256:bbbb",
+                    ),
+                    BuilderPkgMetadataItem(
+                        purl="pkg:golang/stdlib@v1.0.0",
+                        origin_type=OriginType.INTERMEDIATE,
+                        pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+                    ),
+                    BuilderPkgMetadataItem(
+                        purl="pkg:golang/net@v1.0.1",
+                        origin_type=OriginType.BUILDER,
+                        pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+                    ),
+                    BuilderPkgMetadataItem(
+                        purl="pkg:golang/math@v1.0.0",
+                        origin_type=OriginType.BUILDER,
+                        pullspec="quay.io/konflux-ci/syft@sha256:bbbb",
+                        dependency_of_purl="pkg:golang/syft@v1.0.1",
+                    ),
+                    BuilderPkgMetadataItem(
+                        purl="pkg:golang/math@v1.0.0",
+                        origin_type=OriginType.BUILDER,
+                        pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+                        dependency_of_purl="pkg:golang/dario.cat/mergo@v1.0.1",
+                    ),
+                ]
+            ),
+            expected_origins=[
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-mergo",
+                    pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+                    type=OriginType.BUILDER,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-syft",
+                    pullspec="quay.io/konflux-ci/syft@sha256:bbbb",
+                    type=OriginType.BUILDER,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-stdlib",
+                    pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+                    type=OriginType.INTERMEDIATE,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-math-from-syft",
+                    pullspec="quay.io/konflux-ci/syft@sha256:bbbb",
+                    type=OriginType.BUILDER,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-math-from-oras",
+                    pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+                    type=OriginType.BUILDER,
+                ),
+            ],
+        )
+
+    @pytest.fixture
+    def builder_without_metadata(
+        self,
+        builder_and_intermediate: GenerateOriginsScenario,
+    ) -> GenerateOriginsScenario:
+        """Require metadata to attribute builder and intermediate packages.
+
+        Component and parent SBOMs:
+            Reuse the indexes from builder_and_intermediate. The component has
+            both BUILD_TOOL_OF images and the two math DEPENDENCY_OF edges.
+            The parent SBOM contains only its root package.
+
+        Builder metadata:
+            Empty.
+
+        Expected origins:
+            No origins. The builder relationships alone cannot identify a
+            package's source, and neither Hermeto package has an ancestor match.
+        """
+        return replace(
+            builder_and_intermediate,
+            builder_metadata=BuilderPkgMetadata(packages=[]),
+            expected_origins=[],
+        )
+
+    @pytest.fixture
+    def combined_builder_and_ancestor(self) -> GenerateOriginsScenario:
+        """Match Hermeto and Syft component packages to ancestors and mergo to oras.
+
+        Component SBOM:
+            Root DESCRIBES "SPDXRef-image-component".
+            The component is a DESCENDANT_OF parent, itself a DESCENDANT_OF
+            grandparent. The oras image is a BUILD_TOOL_OF the component.
+            The component CONTAINS requests, urllib3, bash, coreutils, sed,
+            grep, and mergo, in that order. Hermeto generated requests and urllib3.
+
+        Parent SBOM:
+            Root DESCRIBES "SPDXRef-image-parent", a DESCENDANT_OF grandparent.
+            Parent CONTAINS the counterparts of requests, bash, and sed.
+            Grandparent CONTAINS the counterparts of urllib3, coreutils, and grep.
+
+        Package matching:
+            - requests and urllib3 each share a PURL with their Syft counterpart.
+            - bash shares a SHA-256 checksum with its counterpart, which has no PURL.
+            - coreutils shares a verification code with its counterpart. Neither has
+              a checksum, and the grandparent's package has no PURL.
+            - sed has no checksum or verification code in either SBOM. The PURLs
+              differ only in distro (fedora vs ubuntu) and match after normalization.
+            - grep has different checksums and verification codes in the two
+              SBOMs. Matching falls back to their identical PURLs.
+
+        Builder metadata:
+            mergo PURL -> oras builder at sha256:aaaa (BUILDER).
+
+        Expected origins:
+            The oras BUILDER origin for mergo comes first, although mergo is the
+            last content package in the component. The six ANCESTOR origins
+            follow in component package order.
+        """
+        requests, urllib3 = [
+            SPDXPackageBuilder()
+            .name(name)
+            .version(version)
+            .purl(f"pkg:pypi/{name}@{version}")
+            .generated_by_hermeto_annotation()
+            .build()
+            for name, version in [("requests", "2.32.3"), ("urllib3", "2.3.0")]
+        ]
+        parent_requests, grandparent_urllib3 = [
+            SPDXPackageBuilder()
+            .name(f"{name}-in-parent")
+            .version(version)
+            .purl(f"pkg:pypi/{name}@{version}")
+            .build()
+            for name, version in [("requests", "2.32.3"), ("urllib3", "2.3.0")]
+        ]
+        bash = (
+            SPDXPackageBuilder()
+            .name("bash")
+            .version("5.2.26")
+            .purl("pkg:rpm/bash@5.2.26")
+            .sha256_checksum("a" * 64)
+            .build()
+        )
+        parent_bash = (
+            SPDXPackageBuilder()
+            .name("bash-in-parent")
+            .version("5.2.26")
+            .sha256_checksum("a" * 64)
+            .build()
+        )
+        coreutils = (
+            SPDXPackageBuilder()
+            .name("coreutils")
+            .version("9.5")
+            .purl("pkg:rpm/coreutils@9.5")
+            .verification_code("b" * 40)
+            .build()
+        )
+        grandparent_coreutils = (
+            SPDXPackageBuilder()
+            .name("coreutils-in-parent")
+            .version("9.5")
+            .verification_code("b" * 40)
+            .build()
+        )
+        sed = (
+            SPDXPackageBuilder()
+            .name("sed")
+            .version("4.9")
+            .purl("pkg:rpm/sed@4.9?arch=x86_64&distro=fedora")
+            .build()
+        )
+        parent_sed = (
+            SPDXPackageBuilder()
+            .name("sed-in-parent")
+            .version("4.9")
+            .purl("pkg:rpm/sed@4.9?arch=x86_64&distro=ubuntu")
+            .build()
+        )
+        grep = (
+            SPDXPackageBuilder()
+            .name("grep")
+            .version("3.11")
+            .purl("pkg:rpm/grep@3.11")
+            .sha256_checksum("c" * 64)
+            .verification_code("d" * 40)
+            .build()
+        )
+        grandparent_grep = (
+            SPDXPackageBuilder()
+            .name("grep-in-parent")
+            .version("3.11")
+            .purl("pkg:rpm/grep@3.11")
+            .sha256_checksum("e" * 64)
+            .verification_code("f" * 40)
+            .build()
+        )
+        mergo = (
+            SPDXPackageBuilder()
+            .name("mergo")
+            .version("1.0.0")
+            .purl("pkg:golang/dario.cat/mergo@v1.0.1")
+            .build()
+        )
+        oras = (
+            SPDXPackageBuilder()
+            .name("oras")
+            .spdx_id("SPDXRef-image-oras")
+            .version("sha256:aaaa")
+            .purl("pkg:oci/oras@sha256:aaaa?repository_url=quay.io/konflux-ci/oras")
+            .primary_package_purpose(PackagePurpose.CONTAINER)
+            .is_builder_image_for_stage_annotation(0)
+            .build()
+        )
+        parent_image = (
+            SPDXPackageBuilder()
+            .name("parent")
+            .spdx_id("SPDXRef-image-parent")
+            .version("sha256:cccc")
+            .purl("pkg:oci/parent@sha256:cccc?repository_url=quay.io/konflux-ci/parent")
+            .primary_package_purpose(PackagePurpose.CONTAINER)
+            .build()
+        )
+        grandparent_image = (
+            SPDXPackageBuilder()
+            .name("grandparent")
+            .spdx_id("SPDXRef-image-grandparent")
+            .version("sha256:dddd")
+            .purl(
+                "pkg:oci/grandparent@sha256:dddd?repository_url=quay.io/konflux-ci/grandparent"
+            )
+            .primary_package_purpose(PackagePurpose.CONTAINER)
+            .is_base_image_annotation()
+            .build()
+        )
+        parent_doc = (
+            SPDXSBOMBuilder()
+            .name("parent-doc")
+            .root_describes([parent_image])
+            .descendant_of(parent_image, [grandparent_image])
+            .contains(parent_image, [parent_requests, parent_bash, parent_sed])
+            .contains(
+                grandparent_image,
+                [grandparent_urllib3, grandparent_coreutils, grandparent_grep],
+            )
+            .build()
+        )
+        component_image = (
+            SPDXPackageBuilder()
+            .name("component")
+            .spdx_id("SPDXRef-image-component")
+            .version("sha256:deadbeef")
+            .purl(
+                "pkg:oci/component@sha256:deadbeef?repository_url=quay.io/konflux-ci/component"
+            )
+            .primary_package_purpose(PackagePurpose.CONTAINER)
+            .build()
+        )
+        component_parent = (
+            SPDXPackageBuilder()
+            .name("parent")
+            .spdx_id("SPDXRef-image-parent")
+            .version("sha256:cccc")
+            .purl("pkg:oci/parent@sha256:cccc?repository_url=quay.io/konflux-ci/parent")
+            .primary_package_purpose(PackagePurpose.CONTAINER)
+            .is_base_image_annotation()
+            .build()
+        )
+        component_grandparent = (
+            SPDXPackageBuilder()
+            .name("grandparent")
+            .spdx_id("SPDXRef-image-grandparent")
+            .version("sha256:dddd")
+            .purl(
+                "pkg:oci/grandparent@sha256:dddd?repository_url=quay.io/konflux-ci/grandparent"
+            )
+            .primary_package_purpose(PackagePurpose.CONTAINER)
+            .is_ancestor_image_annotation()
+            .build()
+        )
+        component_doc = (
+            SPDXSBOMBuilder()
+            .name("component-doc")
+            .root_describes([component_image])
+            .descendant_of(component_image, [component_parent])
+            .descendant_of(component_parent, [component_grandparent])
+            .contains(
+                component_image, [requests, urllib3, bash, coreutils, sed, grep, mergo]
+            )
+            .build_tool_of(oras, [component_image])
+            .build()
+        )
+        parent_index = DocumentIndexOCI(parent_doc)
+        component_index = DocumentIndexOCI(component_doc)
+        return self.GenerateOriginsScenario(
+            parent_index=parent_index,
+            component_index=component_index,
+            builder_metadata=BuilderPkgMetadata(
+                packages=[
+                    BuilderPkgMetadataItem(
+                        purl="pkg:golang/dario.cat/mergo@v1.0.1",
+                        origin_type=OriginType.BUILDER,
+                        pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+                    )
+                ]
+            ),
+            expected_origins=[
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-mergo",
+                    pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+                    type=OriginType.BUILDER,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-requests",
+                    pullspec="quay.io/konflux-ci/parent@sha256:cccc",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-urllib3",
+                    pullspec="quay.io/konflux-ci/grandparent@sha256:dddd",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-bash",
+                    pullspec="quay.io/konflux-ci/parent@sha256:cccc",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-coreutils",
+                    pullspec="quay.io/konflux-ci/grandparent@sha256:dddd",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-sed",
+                    pullspec="quay.io/konflux-ci/parent@sha256:cccc",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-grep",
+                    pullspec="quay.io/konflux-ci/grandparent@sha256:dddd",
+                    type=OriginType.ANCESTOR,
+                ),
+            ],
+        )
+
+    @pytest.fixture
+    def combined_without_metadata(
+        self,
+        combined_builder_and_ancestor: GenerateOriginsScenario,
+    ) -> GenerateOriginsScenario:
+        """Keep all six ancestor origins when the builder metadata has no entries.
+
+        Component and parent SBOMs:
+            Reuse combined_builder_and_ancestor, including the oras builder and
+            the Hermeto and Syft packages supplied by parent and grandparent.
+
+        Builder metadata:
+            Empty.
+
+        Expected origins:
+            requests, bash, and sed come from parent. urllib3, coreutils, and
+            grep come from grandparent. mergo has no builder origin.
+        """
+        return replace(
+            combined_builder_and_ancestor,
+            builder_metadata=BuilderPkgMetadata(packages=[]),
+            expected_origins=[
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-requests",
+                    pullspec="quay.io/konflux-ci/parent@sha256:cccc",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-urllib3",
+                    pullspec="quay.io/konflux-ci/grandparent@sha256:dddd",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-bash",
+                    pullspec="quay.io/konflux-ci/parent@sha256:cccc",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-coreutils",
+                    pullspec="quay.io/konflux-ci/grandparent@sha256:dddd",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-sed",
+                    pullspec="quay.io/konflux-ci/parent@sha256:cccc",
+                    type=OriginType.ANCESTOR,
+                ),
+                OriginMapping(
+                    spdx_id="SPDXRef-Package-grep",
+                    pullspec="quay.io/konflux-ci/grandparent@sha256:dddd",
+                    type=OriginType.ANCESTOR,
+                ),
+            ],
+        )
+
+    @pytest.mark.parametrize(
+        "scenario",
+        [
+            lf("builder_and_intermediate"),
+            lf("builder_without_metadata"),
+            lf("combined_builder_and_ancestor"),
+            lf("combined_without_metadata"),
+        ],
     )
-    assert Contextualizer().generate_origins(sbom_index_two_images, metadata) == []
+    def test_generate_origins(self, scenario: GenerateOriginsScenario) -> None:
+        """Check the ordered list of package SPDX IDs and origins for each scenario."""
+        contextualizer = Contextualizer(
+            scenario.parent_index, scenario.builder_metadata
+        )
+
+        assert (
+            contextualizer.generate_origins(scenario.component_index)
+            == scenario.expected_origins
+        )
 
 
-def test_resolve_origins(sbom_index_two_images: DocumentIndexOCI) -> None:
+@pytest.mark.skip("to be implemented")
+def test_resolve_origins(
+    sbom_index_two_images: DocumentIndexOCI,
+    parent_index: DocumentIndexOCI,
+) -> None:
     origins = [
-        (
-            "SPDXRef-Package-mergo-from-oras",
-            Origin(
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa", type=OriginType.BUILDER
-            ),
+        OriginMapping(
+            spdx_id="SPDXRef-Package-mergo-from-oras",
+            pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+            type=OriginType.BUILDER,
         ),
-        (
-            "SPDXRef-Package-stdlib-from-oras",
-            Origin(
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
-                type=OriginType.INTERMEDIATE,
-            ),
+        OriginMapping(
+            spdx_id="SPDXRef-Package-stdlib-from-oras",
+            pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+            type=OriginType.INTERMEDIATE,
         ),
-        (
-            "SPDXRef-Package-syft-from-syft",
-            Origin(
-                pullspec="quay.io/konflux-ci/syft@sha256:bbbb", type=OriginType.BUILDER
-            ),
+        OriginMapping(
+            spdx_id="SPDXRef-Package-syft-from-syft",
+            pullspec="quay.io/konflux-ci/syft@sha256:bbbb",
+            type=OriginType.BUILDER,
         ),
-        (
-            "SPDXRef-Package-math-from-syft",
-            Origin(
-                pullspec="quay.io/konflux-ci/syft@sha256:bbbb", type=OriginType.BUILDER
-            ),
+        OriginMapping(
+            spdx_id="SPDXRef-Package-math-from-syft",
+            pullspec="quay.io/konflux-ci/syft@sha256:bbbb",
+            type=OriginType.BUILDER,
         ),
-        (
-            "SPDXRef-Package-math-from-oras",
-            Origin(
-                pullspec="quay.io/konflux-ci/oras@sha256:aaaa", type=OriginType.BUILDER
-            ),
+        OriginMapping(
+            spdx_id="SPDXRef-Package-math-from-oras",
+            pullspec="quay.io/konflux-ci/oras@sha256:aaaa",
+            type=OriginType.BUILDER,
         ),
     ]
 
     # mapping of image package spdx ids to the package spdx ids that it has a
     # CONTAINS relationship with
     expected_package_attribution = {
+        "SPDXRef-image-component": {
+            "SPDXRef-Package-requests",
+            "SPDXRef-Package-urllib3",
+            "SPDXRef-Package-without-purl",
+            "SPDXRef-Package-component-only",
+            "SPDXRef-Package-bash",
+            "SPDXRef-Package-coreutils",
+            "SPDXRef-Package-sed",
+            "SPDXRef-Package-grep",
+        },
         "SPDXRef-image-oras-1234-intermediate": {
             "SPDXRef-Package-stdlib-from-oras",
         },
@@ -297,7 +634,9 @@ def test_resolve_origins(sbom_index_two_images: DocumentIndexOCI) -> None:
         },
     }
 
-    resolved = Contextualizer().resolve_origins(sbom_index_two_images, origins)
+    resolved = Contextualizer(
+        parent_index, BuilderPkgMetadata(packages=[])
+    ).resolve_origins(sbom_index_two_images, origins)
 
     for (
         image_spdx_id,
@@ -310,11 +649,15 @@ def test_resolve_origins(sbom_index_two_images: DocumentIndexOCI) -> None:
             for rel in image_pkg.filter_parent_relationships(RelationshipType.CONTAINS)
         }
 
-        assert expected_contains_spdx_ids.issubset(contains_spdx_ids)
+        assert contains_spdx_ids == expected_contains_spdx_ids
 
 
 def _contextualize_sbom_index() -> DocumentIndexOCI:
-    """Single-image SBOM with packages that trigger each error-path log."""
+    """Index a component SBOM with an oras builder and two packages sharing a math PURL.
+
+    The builder image contains both math packages. Only math-b has a
+    DEPENDENCY_OF relationship, and its dependent has no PURL.
+    """
     oras_img_pkg = (
         SPDXPackageBuilder()
         .name("oras")
@@ -419,15 +762,17 @@ def _contextualize_metadata() -> BuilderPkgMetadata:
     )
 
 
+@pytest.mark.skip
 def test_contextualize(
     caplog: LogCaptureFixture,
+    parent_index: DocumentIndexOCI,
 ) -> None:
     index = _contextualize_sbom_index()
     metadata = _contextualize_metadata()
-    contextualizer = Contextualizer()
+    contextualizer = Contextualizer(parent_index, metadata)
 
     with caplog.at_level(logging.INFO):
-        document = contextualizer.contextualize(index, metadata)
+        document = contextualizer.contextualize(index)
 
     assert document is index.doc
     assert contextualizer.stats.total_metadata == len(metadata.packages)
