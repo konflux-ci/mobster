@@ -674,6 +674,46 @@ def test_cyclonedx_prefer_and_remap_example(data_dir: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("with_hermeto", [True, False], ids=["hermeto", "multi-syft"])
+def test_cyclonedx_root_dependencies_round_trip(with_hermeto: bool) -> None:
+    """Keep the root edge and the duplicate's dependencies in serialized output."""
+    header = {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1}
+    module = {"type": "library", "name": "example/x", "purl": "pkg:golang/example/x@v1"}
+    syft = {
+        **header,
+        "metadata": {
+            "component": {"type": "application", "name": "app", "bom-ref": "root"}
+        },
+        "components": [{**module, "bom-ref": "syft-x"}],
+        "dependencies": [{"ref": "root", "dependsOn": ["syft-x"]}],
+    }
+    other = {
+        **header,
+        "components": [
+            {**module, "bom-ref": "other-x"},
+            {"type": "library", "name": "y", "bom-ref": "y"},
+        ],
+        "dependencies": [{"ref": "other-x", "dependsOn": ["y"]}],
+    }
+
+    if with_hermeto:
+        merged = merge_sboms([syft], other)
+    else:
+        merged = merge_sboms([syft, other])
+
+    assert isinstance(merged, CycloneDX1BomWrapper)
+    output = merged.to_dict()
+    root_ref = output["metadata"]["component"]["bom-ref"]
+    module_ref = "other-x" if with_hermeto else "syft-x"
+    reloaded = CycloneDX1BomWrapper.from_dict(output, add_mobster_tool=False)
+    assert reloaded.sbom.validate()
+    assert _dependency_graph(reloaded) == {
+        root_ref: {module_ref},
+        module_ref: {"y"},
+        "y": set(),
+    }
+
+
 def _dependency_graph(
     sbom: CycloneDX1BomWrapper,
 ) -> dict[str | None, set[str | None]]:

@@ -9,7 +9,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Generic, Literal, TypeVar
 
-from cyclonedx.model.bom_ref import BomRef
 from cyclonedx.model.component import Component
 from cyclonedx.model.dependency import Dependency
 from cyclonedx.model.tool import Tool
@@ -539,10 +538,15 @@ class CycloneDXMerger(SBOMMerger[CycloneDX1BomWrapper]):  # pylint: disable=too-
                     mapped_child = self.mapping_index.id_mapping.get(dep.ref.value)
                     if mapped_child is not None:
                         child_refs.add(mapped_child)
+        # The serializer can rename a bom-ref in place when the root also
+        # appears in components. Share the component's ref with every edge.
+        refs = {
+            item.id(): item.unwrap().bom_ref for item in self.mapping_index.get_items()
+        }
         return [
             Dependency(
-                BomRef(ref),
-                [Dependency(BomRef(child)) for child in sorted(children)],
+                refs[ref],
+                [Dependency(refs[child]) for child in sorted(children)],
             )
             for ref, children in deps_by_ref.items()
         ]
