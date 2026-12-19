@@ -5,39 +5,40 @@ import logging
 import os
 import tempfile
 import typing
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from mobster.error import SBOMError
+from mobster.error import SBOMError, SBOMVerificationError
 from mobster.image import Image
 from mobster.oci import make_oci_auth_file
-from mobster.oci.artifact import SBOM, SBOMFormat, SLSAProvenance
+from mobster.oci.artifact import BOM, SLSAProvenance
 from mobster.oci.cosign.attestation_utils import (
     get_cosign_attestation_type,
+    get_latest_provenance_from_bytes,
     get_sbom_from_attestation_bytes,
 )
 from mobster.oci.cosign.config import (
     SignConfig,
+    StaticSignConfig,
+    URLSigningConfig,
     VerifyConfig,
 )
 from mobster.oci.cosign.protocol import (
     SupportsFetch,
-    SupportsProvenanceFetch,
     SupportsSign,
 )
+from mobster.sbom.detect import BOMFormat
 from mobster.utils import run_async_subprocess
 
 logger = logging.getLogger(__name__)
 
 
-class StaticKeyFetcher(SupportsFetch, SupportsProvenanceFetch):
+class StaticKeyFetcher(SupportsFetch):
     """
     Client used to get OCI artifacts using Cosign with static keys.
 
     Attributes:
-        verify_key: Verification (public) key path
-        rekor_config: TLOG configuration
+        config: The configuration for this client instance
     """
 
     def __init__(
@@ -50,8 +51,7 @@ class StaticKeyFetcher(SupportsFetch, SupportsProvenanceFetch):
         Args:
             cosign_config: The configuration for this client instance
         """
-        self.verify_key = cosign_config.static_verify_key
-        self.rekor_config = cosign_config.rekor_config
+        self.config: VerifyConfig = cosign_config
         # Some cosign operations are extremely heavy, requiring a mutex mechanism
         # to not get OOM killed within the pipeline
 
@@ -77,8 +77,10 @@ class StaticKeyFetcher(SupportsFetch, SupportsProvenanceFetch):
             Returns an empty list if no attestations match the predicate type.
 
         Raises:
-            SBOMError: If cosign verification fails for a reason other than
-                a missing predicate type.
+            SBOMVerificationError: If no attestation is signed by the
+                configured key.
+            SBOMError: If cosign verification fails for any other reason,
+                such as network or authentication errors.
         """
 
         with make_oci_auth_file(image.reference) as authfile:
@@ -87,7 +89,7 @@ class StaticKeyFetcher(SupportsFetch, SupportsProvenanceFetch):
             cmd = [
                 "cosign",
                 "verify-attestation",
-                f"--key={self.verify_key}",
+                f"--key={self.config.static_verify_key}",
                 f"--type={attestation_type}",
                 "--insecure-ignore-tlog=true",
                 image.reference,
@@ -103,10 +105,14 @@ class StaticKeyFetcher(SupportsFetch, SupportsProvenanceFetch):
             stderr_str = stderr.decode()
             if "none of the attestations matched the predicate type" in stderr_str:
                 return []
+            if "no matching attestations" in stderr_str:
+                raise SBOMVerificationError(
+                    f"No attestation for {image} matches the key (cosign reports "
+                    "missing attestations and key mismatches the same way): "
+                    f"{stderr_str}."
+                )
 
-            raise SBOMError(
-                f"Failed to fetch attestation for {image}: {stderr.decode()}."
-            )
+            raise SBOMError(f"Failed to fetch attestation for {image}: {stderr_str}.")
 
         return stdout.splitlines()
 
@@ -119,32 +125,18 @@ class StaticKeyFetcher(SupportsFetch, SupportsProvenanceFetch):
             image: Image to fetch the provenances of
         """
 
-        provenances: list[SLSAProvenance] = []
+        raw_provenances = []
 
         for att_type in ("slsaprovenance02", "slsaprovenance1"):
-            for raw_attestation in await self._verify_attestation(image, att_type):
-                provenances.append(SLSAProvenance.parse(raw_attestation))
-
-        if len(provenances) == 0:
+            raw_provenances.extend(await self._verify_attestation(image, att_type))
+        latest_provenance = await get_latest_provenance_from_bytes(raw_provenances)
+        if not latest_provenance:
             raise SBOMError(f"No provenances parsed for image {image}.")
-
-        # sort the provenances to ensure we attempt to use the latest one
-        if any(p.build_finished_on is None for p in provenances):
-            logger.warning(
-                "Some fetched provenances are missing build_finished_on information. "
-                "datetime.min will be used as fallback for sorting."
-            )
-
-        def key_by_build_finished_on(prov: SLSAProvenance) -> datetime:
-            if prov.build_finished_on is not None:
-                return prov.build_finished_on
-            return datetime.min.replace(tzinfo=timezone.utc)
-
-        return sorted(provenances, key=key_by_build_finished_on, reverse=True)[0]
+        return latest_provenance
 
     async def fetch_attested_sbom(
-        self, image: Image, sbom_format: SBOMFormat
-    ) -> SBOM | None:
+        self, image: Image, sbom_format: BOMFormat
+    ) -> BOM | None:
         """
         Fetch attested SBOM.
 
@@ -154,18 +146,25 @@ class StaticKeyFetcher(SupportsFetch, SupportsProvenanceFetch):
                 is SPDX or CDX, specific version does not matter
 
         Returns:
-            The initialized SBOM object
+            The initialized SBOM object, marked verified after Cosign validates
+            the attestation with the configured public key.
         """
         attestation_type = get_cosign_attestation_type(sbom_format)
         attestations = await self._verify_attestation(image, attestation_type)
         if attestations:
-            last_attestation = attestations[-1]
-            return get_sbom_from_attestation_bytes(last_attestation, image.reference)
+            return get_sbom_from_attestation_bytes(
+                attestations[-1], image, signature_verified=True
+            )
         return None
 
-    async def fetch_sbom(self, image: Image) -> SBOM:
+    async def fetch_sbom(self, image: Image) -> BOM:
         """
-        Fetch and parse the SBOM for the supplied image.
+        Fetch the legacy ``.sbom`` attachment, or a verified SBOM attestation if
+        there is none.
+
+        The attestation fallback covers images whose SBOM is a signed in-toto
+        attestation attached using OCI referrers API rather than a ``.sbom``
+        tag attachment.
 
         Args:
             image: Image to fetch the SBOM of
@@ -176,11 +175,37 @@ class StaticKeyFetcher(SupportsFetch, SupportsProvenanceFetch):
                 env={"DOCKER_CONFIG": str(authfile.parent)},
                 retry_times=3,
             )
+            if code == 0:
+                return BOM.from_cosign_output(stdout, image, signature_verified=False)
 
-        if code != 0:
-            raise SBOMError(f"Failed to fetch SBOM {image}: {stderr.decode()}")
+            error = stderr.decode()
+            if not self._is_missing_sbom_attachment(error):
+                raise SBOMError(f"Failed to fetch SBOM {image}: {error}")
 
-        return SBOM.from_cosign_output(stdout, image.reference)
+        # Only the SPDX/CycloneDX family matters here, not the exact version.
+        for sbom_format in (BOMFormat.SPDX_2_3, BOMFormat.CDX_V1_6):
+            sbom = await self.fetch_attested_sbom(image, sbom_format)
+            if sbom:
+                return sbom
+        raise SBOMError(
+            f"Failed to fetch SBOM {image}: no .sbom attachment nor "
+            "SPDX/CycloneDX attestation was found."
+        )
+
+    @staticmethod
+    def _is_missing_sbom_attachment(error: str) -> bool:
+        """Return whether Cosign reports that the image has no SBOM attachment."""
+        error = error.lower()
+        return any(
+            marker in error
+            for marker in (
+                "manifest unknown",
+                "manifest_unknown",
+                "no matching referrers found",
+                "no sbom attached to reference",
+                "no sbom found attached to image index",
+            )
+        )
 
 
 class StaticKeySigner(SupportsSign):
@@ -191,8 +216,8 @@ class StaticKeySigner(SupportsSign):
     def __init__(self, config: SignConfig):
         if config.static_sign_config is None or not config.static_sign_config.sign_key:
             raise SBOMError("Cannot attest SBOM, no signing key was provided.")
-        self.rekor_config = config.rekor_config
-        self.sign_config = config.static_sign_config
+        self.url_config: URLSigningConfig = config.url_config
+        self.static_sign_config: StaticSignConfig = config.static_sign_config
 
     async def _attest_anything(
         self,
@@ -221,51 +246,44 @@ class StaticKeySigner(SupportsSign):
                 will be attached to
             data_format: Cosign-dependent attestation format
         """
-
-        # Translate SPDX format to a cosign-supported version. See
-        # https://github.com/sigstore/cosign/blob/main/doc/cosign_attest.md#options
-        cosign_command = [
-            "cosign",
-            "attest",
-            "--yes",
-            "--key",
-            str(self.sign_config.sign_key),
-            "--type",
-            data_format,
-            "--predicate",
-            str(file_path),
-            push_reference,
-        ]
-        with make_oci_auth_file(push_reference) as authfile:
-            cosign_env = {"DOCKER_CONFIG": str(authfile.parent)}
-            for env_var_name in (
-                "AWS_DEFAULT_REGION",
-                "AWS_ACCESS_KEY_ID",
-                "AWS_SECRET_ACCESS_KEY",
-            ):
-                if env_var_value := os.environ.get(f"COSIGN_{env_var_name}"):
-                    cosign_env[env_var_name] = str(env_var_value)
-            if not self.rekor_config:
-                logger.debug("[Cosign] TLog won't be used for sbom attestation.")
-                cosign_command.insert(-1, "--tlog-upload=false")
-            else:
-                cosign_command.insert(-1, f"--rekor-url={self.rekor_config.rekor_url}")
-                cosign_env["SIGSTORE_REKOR_PUBLIC_KEY"] = str(
-                    self.rekor_config.rekor_key
+        with self.url_config.file() as config_file:
+            cosign_command = [
+                "cosign",
+                "attest",
+                "--signing-config",
+                str(config_file.absolute()),
+                "--yes",
+                "--key",
+                str(self.static_sign_config.sign_key),
+                "--type",
+                data_format,
+                "--predicate",
+                str(file_path),
+                push_reference,
+            ]
+            with make_oci_auth_file(push_reference) as authfile:
+                cosign_env = {"DOCKER_CONFIG": str(authfile.parent)}
+                for env_var_name in (
+                    "AWS_DEFAULT_REGION",
+                    "AWS_ACCESS_KEY_ID",
+                    "AWS_SECRET_ACCESS_KEY",
+                ):
+                    if env_var_value := os.environ.get(f"COSIGN_{env_var_name}"):
+                        cosign_env[env_var_name] = str(env_var_value)
+                with tempfile.NamedTemporaryFile() as sign_key_passwd_file:
+                    sign_key_passwd_file.write(self.static_sign_config.sign_password)
+                    sign_key_passwd_file.seek(0)
+                    code, _, stderr = await run_async_subprocess(
+                        cosign_command,
+                        env=cosign_env,
+                        retry_times=3,
+                        stdin=sign_key_passwd_file,
+                    )
+            if code:
+                raise SBOMError(
+                    f"Could not attest SBOM ({' '.join(cosign_command)}) "
+                    f"failed with code {code}, STDERR: {stderr.decode()}",
                 )
-            with tempfile.NamedTemporaryFile() as sign_key_passwd_file:
-                sign_key_passwd_file.write(self.sign_config.sign_password)
-                code, _, stderr = await run_async_subprocess(
-                    cosign_command,
-                    env=cosign_env,
-                    retry_times=3,
-                    stdin=sign_key_passwd_file,
-                )
-        if code:
-            raise SBOMError(
-                f"Could not attest SBOM ({' '.join(cosign_command)}) "
-                f"failed with code {code}, STDERR: {stderr.decode()}",
-            )
 
     async def attest_provenance(
         self,
@@ -277,8 +295,9 @@ class StaticKeySigner(SupportsSign):
         Attach a provenance predicate to an image. For test purposes only.
 
         Args:
-            provenance: Provenance object to attach
+            predicate: Provenance object to attach
             image_ref: Reference of image to attach to
+            cosign_type: SLSA provenance version
         """
         # Used in integration tests only, unit-testing won't add any benefit
         # as this is just a wrapper for another function which is covered by
@@ -294,7 +313,7 @@ class StaticKeySigner(SupportsSign):
         self,
         sbom_path: Path,
         image_ref: str,
-        sbom_format: SBOMFormat,
+        sbom_format: BOMFormat,
     ) -> None:
         await self._attest_anything(
             sbom_path,
@@ -314,8 +333,14 @@ class StaticKeySigner(SupportsSign):
             image_ref: The image which should be cleaned
             blob_type: What type of attachments should be cleaned
         """
+        cmd = [
+            "cosign",
+            "clean",
+            "--force=true",
+            f"--type={blob_type}",
+            image_ref,
+        ]
         with make_oci_auth_file(image_ref) as authfile:
-            cmd = ["cosign", "clean", "--force=true", f"--type={blob_type}", image_ref]
             code, _, stderr = await run_async_subprocess(
                 cmd, env={"DOCKER_CONFIG": str(authfile.parent)}
             )
@@ -332,39 +357,32 @@ class StaticKeySigner(SupportsSign):
         Args:
             image_ref: The image to sign.
         """
-        if self.sign_config is None:
-            raise SBOMError("Cannot sign image without a signing config")
-        cosign_command = [
-            "cosign",
-            "sign",
-            "--key",
-            str(self.sign_config.sign_key),
-            image_ref,
-        ]
-        with make_oci_auth_file(image_ref) as authfile:
-            cosign_env = {"DOCKER_CONFIG": str(authfile.parent)}
+        with self.url_config.file() as config_file:
+            cosign_command = [
+                "cosign",
+                "sign",
+                "--signing-config",
+                str(config_file.absolute()),
+                "--key",
+                str(self.static_sign_config.sign_key),
+                image_ref,
+            ]
+            with make_oci_auth_file(image_ref) as authfile:
+                cosign_env = {"DOCKER_CONFIG": str(authfile.parent)}
 
-            if not self.rekor_config:
-                logger.debug("[Cosign] TLog won't be used for sbom attestation.")
-                cosign_command.insert(-1, "--tlog-upload=false")
-            else:
-                cosign_command.insert(-1, f"--rekor-url={self.rekor_config.rekor_url}")
-                cosign_env["SIGSTORE_REKOR_PUBLIC_KEY"] = str(
-                    self.rekor_config.rekor_key
-                )
-
-            with tempfile.NamedTemporaryFile() as sign_key_passwd_file:
-                sign_key_passwd_file.write(self.sign_config.sign_password)
-                code, _, stderr = await run_async_subprocess(
-                    cosign_command,
-                    env=cosign_env,
-                    retry_times=3,
-                    stdin=sign_key_passwd_file,
-                )
-            if code != 0:
-                raise RuntimeError(
-                    f"Failed to sign image {image_ref} in registry.\n"
-                    f"CMD: {' '.join(cosign_command)}\n"
-                    f"Error: {stderr.decode()}"
-                )
+                with tempfile.NamedTemporaryFile() as sign_key_passwd_file:
+                    sign_key_passwd_file.write(self.static_sign_config.sign_password)
+                    sign_key_passwd_file.seek(0)
+                    code, _, stderr = await run_async_subprocess(
+                        cosign_command,
+                        env=cosign_env,
+                        retry_times=3,
+                        stdin=sign_key_passwd_file,
+                    )
+                if code != 0:
+                    raise RuntimeError(
+                        f"Failed to sign image {image_ref} in registry.\n"
+                        f"CMD: {' '.join(cosign_command)}\n"
+                        f"Error: {stderr.decode()}"
+                    )
         return None

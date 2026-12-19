@@ -1,5 +1,245 @@
 # Changelog
 
+## [2.6.0](https://github.com/konflux-ci/mobster/compare/v2.5.0...v2.6.0) (2026-11-27)
+
+
+### Features
+
+* add --version option to the CLI ([4dfea17](https://github.com/konflux-ci/mobster/commit/4dfea179f44369814865f2889578f57bd2c2fbbc))
+* **ISV-7823:** add image_expires attribute to SLSAProvenance ([e769dfb](https://github.com/konflux-ci/mobster/commit/e769dfb78f251c12dc4a336a8fc7e26e75689a13))
+
+
+### Bug Fixes
+
+* update the build pipeline for TPA image ([65f9f62](https://github.com/konflux-ci/mobster/commit/65f9f62a67ea3eb5406a335fb29d9f548620aa4b))
+
+## [2.5.0](https://github.com/konflux-ci/mobster/compare/v2.4.1...v2.5.0) (2026-11-20)
+
+
+### Features
+
+* **ISV-7722:** add attest command for signed SBOM attestations ([31b7623](https://github.com/konflux-ci/mobster/commit/31b76230b003b8537f5dd63a2563136b4321184c))
+* **ISV-7784:** add augment cbom command ([395e2bb](https://github.com/konflux-ci/mobster/commit/395e2bb71d985ec167b095ec897319fc2e2767fc))
+* **ISV-7784:** add augment-component-cbom-ta task ([e5ed52c](https://github.com/konflux-ci/mobster/commit/e5ed52cbc8ff4958f001397b20d56ebba0c375ea))
+* **ISV-7784:** add CBOM augmentation ([d4904ec](https://github.com/konflux-ci/mobster/commit/d4904ec5a7cbe7ebb7d06984250dac6a75e977c5))
+* **ISV-7784:** add process_component_cbom command ([9fd2f2f](https://github.com/konflux-ci/mobster/commit/9fd2f2fb4d485aeca716e23004cd95e85e534cb8))
+* **MMENG-4692:** Add support for SBOMs attached using referrers API ([44efede](https://github.com/konflux-ci/mobster/commit/44efede4f530d3476bd14561c6df6f86629ddc34))
+* **MMENG-4692:** Add support for SBOMs attachments via referrers API ([fff074a](https://github.com/konflux-ci/mobster/commit/fff074a186f153d691a04e0f3cbfb090a6338bbf))
+
+
+### Bug Fixes
+
+* **ISV-7690:** include SPDX IDs for unmatched rejected packages ([49dd1cb](https://github.com/konflux-ci/mobster/commit/49dd1cbad2aebbe2e6a9b492357608a7b0525860))
+* **ISV-7690:** rename the functions and variable names ([6d2b583](https://github.com/konflux-ci/mobster/commit/6d2b58302db21d9d572230e71a72a95b8c073dd9))
+* **ISV-7690:** track anonymous packages in parent content logs ([54a4483](https://github.com/konflux-ci/mobster/commit/54a4483e7ccf069ae26a624a4e66454a52d77151))
+* **ISV-7690:** track anonymous packages in parent content logs ([75ae5cc](https://github.com/konflux-ci/mobster/commit/75ae5cc9cb832fe318fa01bbf1fced7422df3f6c))
+* **ISV-7690:** update the logging and comments ([0630c55](https://github.com/konflux-ci/mobster/commit/0630c55dbd6b017c2c35dac37835bd7ceb06f6d0))
+* reduce the unnecessary testing ([08e682f](https://github.com/konflux-ci/mobster/commit/08e682f77cd9bb3e30f49c94629eab7d511d25f1))
+* update the tests ([ecab797](https://github.com/konflux-ci/mobster/commit/ecab797fe42649a3e74447e8d177bfea0218b32a))
+
+## [2.4.1](https://github.com/konflux-ci/mobster/compare/v2.4.0...v2.4.1) (2026-11-06)
+
+
+### Bug Fixes
+
+* **ISV-7822:** parse v2alpha4 Provenance correctly ([92cacff](https://github.com/konflux-ci/mobster/commit/92cacff9237e70280c20eb8fc12b6112c563ab64))
+* **ISV-7822:** parse v2alpha4 Provenance correctly ([f472dc6](https://github.com/konflux-ci/mobster/commit/f472dc6485a60a7d7cf21e11dd009b093467335c))
+* **ISV-7830:** resolve Hermeto dangling relationships ([ca6aaa4](https://github.com/konflux-ci/mobster/commit/ca6aaa4bb7bd3c8a9188340ae1ebe77db2484c00))
+
+## [2.4.0](https://github.com/konflux-ci/mobster/compare/v2.3.0...v2.4.0) (2026-11-03)
+
+
+### Features
+
+* **ISV-7657:** inherit additional images from ancestors ([5ae63c9](https://github.com/konflux-ci/mobster/commit/5ae63c9bdc5b4269d9bf065dbdebdcd06b899f02))
+* **ISV-7657:** inherit builder subtrees from parent ([fc30e71](https://github.com/konflux-ci/mobster/commit/fc30e719cc9a5b6748dadff1e79e218355e928d0))
+* **ISV-7778:** add generate oci cbom command ([7557a4a](https://github.com/konflux-ci/mobster/commit/7557a4a4b62e102297f27f3548dcd69bd0d5f3d4))
+* **ISV-7778:** add generate oci cbom command ([e4bbfe2](https://github.com/konflux-ci/mobster/commit/e4bbfe2680554287289fc5abd50557f5088bfc3a))
+* **KONFLUX-15176:** add SECURITY.md for CRA ([1e1631d](https://github.com/konflux-ci/mobster/commit/1e1631d43e05741803b2b6ae6ee18fa55205aa2b))
+
+
+### Bug Fixes
+
+* fix pip audit ([956391d](https://github.com/konflux-ci/mobster/commit/956391d83491176e7f03667b9c03771cc938927e))
+* **ISV-7657:** address review comment ([6f6a672](https://github.com/konflux-ci/mobster/commit/6f6a67253d842f075751f5bb648aa1ce02b8b160))
+* **ISV-7657:** address review comments ([a11952f](https://github.com/konflux-ci/mobster/commit/a11952ff580979e096e0dbe580878a66578ea618))
+* **ISV-7657:** fix mypy and tests ([0085139](https://github.com/konflux-ci/mobster/commit/008513904fb93d2a5890d8e270f8c5099ec22929))
+* **ISV-7657:** Improved validations stemming from builder inheritance ([cce9f56](https://github.com/konflux-ci/mobster/commit/cce9f56d387bc7cbce78c354f096be1bce12f937))
+* **ISV-7691:** address AI review feedback ([7d82db2](https://github.com/konflux-ci/mobster/commit/7d82db2b9d95dcd136b197ed3a2fa3348767116c))
+* **ISV-7691:** address review feedback ([f25d4a4](https://github.com/konflux-ci/mobster/commit/f25d4a4eac22b95f70fe96959fdf638ec17a04ac))
+* **ISV-7691:** enforce pkg-to-pkg relationships for collected ContentKinds ([ecb55cd](https://github.com/konflux-ci/mobster/commit/ecb55cd249d6920e67c421e1738b09dac8389f9e))
+* **ISV-7691:** preserve chained errors in logs ([0a120fc](https://github.com/konflux-ci/mobster/commit/0a120fc3023c23004a6b3801ab527f2d602344e4))
+* **ISV-7719:** use str for key objects in Cosign config ([a421729](https://github.com/konflux-ci/mobster/commit/a421729d7e2d0d8b620f7db55c1d6aacdb5ec17d))
+* **ISV-7719:** use str for key objects in Cosign config ([7c694f6](https://github.com/konflux-ci/mobster/commit/7c694f69a841299f24220f6ece67361320dd8c66))
+* **ISV-7778:** change exception type for input validation ([e6318d2](https://github.com/konflux-ci/mobster/commit/e6318d2f3a0bdf6eda25029750b70e8c011fa2eb))
+* **ISV-7822:** address Qodo comments ([307c19f](https://github.com/konflux-ci/mobster/commit/307c19f448a15d4b14a9701c40a50cedfa267299))
+* **ISV-7822:** parsing of SLSA v1 Provenances is fixed ([562daab](https://github.com/konflux-ci/mobster/commit/562daabe312da27061a28ef40af28eec14babfe2))
+* **ISV-7822:** parsing of SLSA v1 Provenances is fixed ([60f48f9](https://github.com/konflux-ci/mobster/commit/60f48f90399004cfda5226cc59e3a580192aa8a1))
+* **KONFLUX-15696:** address review comments ([d06cc1f](https://github.com/konflux-ci/mobster/commit/d06cc1f098ab4ead28ff59a719c841cabc5d3d4b))
+* **KONFLUX-15696:** refactor file structure according to comments ([7f51b52](https://github.com/konflux-ci/mobster/commit/7f51b5201aa5ef7354b6451c968017ca21acbf55))
+* **KONFLUX-15696:** relationships are remapped during merge ([2b4079e](https://github.com/konflux-ci/mobster/commit/2b4079e4b2f543e650b18a44cb4b0de5358a23fd))
+* **KONFLUX-15696:** relationships are remapped during merge ([613be9c](https://github.com/konflux-ci/mobster/commit/613be9cdd49a2ecf07d462b0c6c25373a3155f58))
+* **KONFLUX-16696:** address agent review comments ([2f3d871](https://github.com/konflux-ci/mobster/commit/2f3d8715e5e4e81a3a0b9f50c4aa34d73136f29b))
+* use a valid s3 backend ([09f10ad](https://github.com/konflux-ci/mobster/commit/09f10ad07a940f2ae40ea3abbb8ee1fc5473b6c4))
+* use a valid s3 backend ([ca122a9](https://github.com/konflux-ci/mobster/commit/ca122a9fe3b8cdb2f26d6cb8e9e0511ffedcce37))
+* use pullable spec for integration tests ([13370d4](https://github.com/konflux-ci/mobster/commit/13370d4f69877cedec690c0691e8ef02b3076573))
+* use pullable spec for integration tests ([3d0812f](https://github.com/konflux-ci/mobster/commit/3d0812f2051dc7d5a647343e07ed50f2e6fe1c02))
+
+
+### Documentation
+
+* add SECURITY.md for CRA ([dbb6c00](https://github.com/konflux-ci/mobster/commit/dbb6c0071e42166b2eab19e5fe8af3c67167c7aa))
+* **ISV-7719:** update outdated docstring ([90c422b](https://github.com/konflux-ci/mobster/commit/90c422b08c375a0c22dff08c9c86d4c6661e7663))
+* **ISV-7778:** fix the pullspec validation message ([eb3bd43](https://github.com/konflux-ci/mobster/commit/eb3bd4392ab28be23d5926fd50a82960b5d383e4))
+* **ISV-7778:** fix typo in mobster generate oci-artifact ([3f1c85e](https://github.com/konflux-ci/mobster/commit/3f1c85ed4c21cfe5764ce267eb066d188b096a8e))
+* **KONFLUX-15696:** update test docstrings ([71b8c20](https://github.com/konflux-ci/mobster/commit/71b8c20c81b23df35dc56e2f867e519c02a8f131))
+
+## [2.3.0](https://github.com/konflux-ci/mobster/compare/v2.2.0...v2.3.0) (2026-09-09)
+
+
+### Features
+
+* **ISV-7640:** upload SBOM: new API ([7addce5](https://github.com/konflux-ci/mobster/commit/7addce550c5a458e6f9ca0272d768cd865104c09))
+* **ISV-7640:** upload SBOM: new API ([1edf723](https://github.com/konflux-ci/mobster/commit/1edf7233cf47beeeb4f6da67f022c85183066495))
+
+
+### Bug Fixes
+
+* pin download-artifact to the latest version ([b4af6b2](https://github.com/konflux-ci/mobster/commit/b4af6b2b9e83c84b6c84553c16e1e1e88f07521e))
+* pin download-artifact to the latest version ([ae1c14e](https://github.com/konflux-ci/mobster/commit/ae1c14ecb519c2f0257af8ca182dd60343fde33c))
+
+
+### Documentation
+
+* **ISV-7458:** add governance ([98b8b4d](https://github.com/konflux-ci/mobster/commit/98b8b4d78c95b50317fbb13ce438c12210ae9075))
+* **ISV-7458:** add governance ([bea2eb4](https://github.com/konflux-ci/mobster/commit/bea2eb4590b88ed00cb719dc9b21d84bccf62c7e))
+
+## [2.2.0](https://github.com/konflux-ci/mobster/compare/v2.1.0...v2.2.0) (2026-08-13)
+
+
+### Features
+
+* auto-scan modelcar base image with Syft ([38608f5](https://github.com/konflux-ci/mobster/commit/38608f55d420cbd559c2c0162cfb2aea884ac986))
+* **ISV-6787:** add yq to Mobster image ([8b80196](https://github.com/konflux-ci/mobster/commit/8b801961c92ac8feae6744a6ccbbd64fef4d844a))
+* **ISV-6787:** add yq to Mobster image ([ef45d7d](https://github.com/konflux-ci/mobster/commit/ef45d7d34463144834ead7f82937d0ad35065ed5))
+* **ISV-7121:** cosign v3 is used ([1ae18be](https://github.com/konflux-ci/mobster/commit/1ae18be713a9fae9232f880bfc5d03b1c507d2bd))
+* **ISV-7121:** cosign v3 is used ([afecfa5](https://github.com/konflux-ci/mobster/commit/afecfa5bff7555dbd38078cecbeaa37882db601b))
+* **ISV-7121:** use pdc_dataclass naming ([d9d988a](https://github.com/konflux-ci/mobster/commit/d9d988a655d97943e2a229b5325ff34d67683f0d))
+* **ISV-7365:** re-implement backward compatibility with dockerfile-json ([75e532c](https://github.com/konflux-ci/mobster/commit/75e532cf571725840b832eca9088038bcf55b84b))
+* **ISV-7382:** re-implement backward compatibility with dockerfile-json ([7208c8c](https://github.com/konflux-ci/mobster/commit/7208c8cf29502fa1f706197a4b4c9d7ad1a48772))
+* **ISV-7533:** accept new buildprobe metadata structure ([5c7afee](https://github.com/konflux-ci/mobster/commit/5c7afee84ef29ab49b85eecdfd93eb7f3a05cf51))
+* **ISV-7533:** accept new buildprobe metadata structure ([17c3a6b](https://github.com/konflux-ci/mobster/commit/17c3a6b1e532e21b156567df07ab2b90c598d5e2))
+* **ISV-7542:** stream file in TPA upload_sbom ([c450e8f](https://github.com/konflux-ci/mobster/commit/c450e8fd8216e35ff5696dfb7f29ae73bbaaa1a3))
+* **ISV-7542:** stream file in TPA upload_sbom ([2189f42](https://github.com/konflux-ci/mobster/commit/2189f4278e9a6ca0b328ea8400d1c3d3f377db01))
+* scan modelcar base image with Syft automatically ([eb258de](https://github.com/konflux-ci/mobster/commit/eb258def4d4dd48356d0ed0f4cc35a9a0f92d609))
+* support --from-syft on generate modelcar ([a853d04](https://github.com/konflux-ci/mobster/commit/a853d0411dfc026ab2a25b57015a82576d4603fc))
+
+
+### Bug Fixes
+
+* address qodo/fullsend review findings ([a0b25ec](https://github.com/konflux-ci/mobster/commit/a0b25ec12330a18c16aea504e34b48821544ccda))
+* address review comments ([79f90ae](https://github.com/konflux-ci/mobster/commit/79f90ae2a284409cf54fc268baa8b238125ace93))
+* copy Syft extracted licensing info into modelcar SPDX ([e85a1e9](https://github.com/konflux-ci/mobster/commit/e85a1e9b302aa7c8b35de674db9455cb40168c56))
+* dep update ([131821b](https://github.com/konflux-ci/mobster/commit/131821bec4567645898568a6b92e6a8671515ca0))
+* harden modelcar --from-syft SPDX ID collision handling ([787f089](https://github.com/konflux-ci/mobster/commit/787f0894e5cf8b2a3a6ee154215e18752aa1b1c8))
+* harden modelcar Syft merge purl dedupe ([dbf6353](https://github.com/konflux-ci/mobster/commit/dbf6353ef4cc0ac3b611cf0a97727821888e714c))
+* Improve release strategy ([4004b81](https://github.com/konflux-ci/mobster/commit/4004b81de1f0018786739b2dee4d519ed9f0f1f2))
+* Improve release strategy ([229253f](https://github.com/konflux-ci/mobster/commit/229253f8afff67abd3a8ad25cc6f11fabf117e4e))
+* **ISV-7121:** add seek(0) to _attest_anything ([d382355](https://github.com/konflux-ci/mobster/commit/d382355d630c949b9cb24ca429621de472ec8c50))
+* **ISV-7121:** address bot's review ([aba211d](https://github.com/konflux-ci/mobster/commit/aba211de5998e725a7f64d939dc1f46792fa527b))
+* **ISV-7121:** context-manager available in older Python versions ([0f592d2](https://github.com/konflux-ci/mobster/commit/0f592d29d7325df906031c0b6ce33f814481ec97))
+* **ISV-7358:** properly handle contextualization for extra images in metadata yamls ([b955275](https://github.com/konflux-ci/mobster/commit/b955275f4a518be7ba80b75046d2a8101fec89e9))
+* **ISV-7526:** all-or-nothing contextual SBOM - no partial results ([400f041](https://github.com/konflux-ci/mobster/commit/400f04180ae5ebb58816f2a825564265d84a64d1))
+* **ISV-7526:** mobster resolves missing builder metadata file ([67db2de](https://github.com/konflux-ci/mobster/commit/67db2de2bf4bd6d37f783f2e200f829b24ada62a))
+* **ISV-7533:** reorganize test metadata files ([d034c82](https://github.com/konflux-ci/mobster/commit/d034c8258cafec66f1d5243979c13543a85190ab))
+* reuse SPDXPackage.all_purls in modelcar Syft merge ([e0443d4](https://github.com/konflux-ci/mobster/commit/e0443d47698590794abdb78279cfb105877195e7))
+* silencing pylint ([cc10bec](https://github.com/konflux-ci/mobster/commit/cc10becfaf4f40a008ba621f12fb91f6a4856810))
+* Translate the architecture string when filtering CycloneDx SBOMs ([facf080](https://github.com/konflux-ci/mobster/commit/facf0801befb8542ceab754f4c3836214f8977a3))
+* Translate the architecture string when filtering CycloneDx SBOMs ([4609465](https://github.com/konflux-ci/mobster/commit/460946573aa6489c3df44d818ab4754c69333e42))
+* updated comment for external image type in test ([afb9bef](https://github.com/konflux-ci/mobster/commit/afb9bef1819b582df9dd43c0813aa9279ba8ecc2))
+
+
+### Documentation
+
+* **ISV-7578:** update Contextual SBOM docs for builder content ([6dd09a1](https://github.com/konflux-ci/mobster/commit/6dd09a17692e2ccb1d53c2bb7f08200d1cca798a))
+* **ISV-7578:** update Contextual SBOM docs for builder content ([29e46a5](https://github.com/konflux-ci/mobster/commit/29e46a5be4d13d3b372380a671476da81871f934))
+* trim _load_metadata docstring ([961e8c1](https://github.com/konflux-ci/mobster/commit/961e8c13eb37ad0dc687773f5dc7937955fb36f2))
+
+## [2.1.0](https://github.com/konflux-ci/mobster/compare/v2.0.0...v2.1.0) (2026-06-22)
+
+
+### Features
+
+* Add the tests for merge workflow. ([0fe093b](https://github.com/konflux-ci/mobster/commit/0fe093b0ffbd06ca0f8f1e675091fe7c4e2bdd33))
+* **ISV-6236:** added extra_images to make_metadata_yaml ([e1985cb](https://github.com/konflux-ci/mobster/commit/e1985cbab9ca4ae6f347b30ba7b22842be3cbda5))
+* **ISV-6236:** test rewrite ([3afca53](https://github.com/konflux-ci/mobster/commit/3afca5376ce3ce8bdd7f184e987068ea57439769))
+* **ISV-7294:** add contextual SBOM builder logging ([db57679](https://github.com/konflux-ci/mobster/commit/db57679b0c04df126d723d1bdb57fea916d286ac))
+* **ISV-7294:** add contextual SBOM builder logging ([1bfe15f](https://github.com/konflux-ci/mobster/commit/1bfe15f9732e50010868c22ee2cbc67144b71380))
+* mobster enrich ([b875087](https://github.com/konflux-ci/mobster/commit/b8750877fa36444dd3feca55509dab7e1469b65e))
+* mobster enrich ([09c228f](https://github.com/konflux-ci/mobster/commit/09c228f397b858e96b34e19630ec485d8d1e6446))
+* Update the doc string. ([a5fd81a](https://github.com/konflux-ci/mobster/commit/a5fd81a6c26d7f80527e73014fad001a097ae87b))
+
+
+### Bug Fixes
+
+* added extra builder image to test ([f2797dc](https://github.com/konflux-ci/mobster/commit/f2797dc5c431158febf3d83140dda5d75a2416f3))
+* added missing docstrings and types ([448632a](https://github.com/konflux-ci/mobster/commit/448632a1f11c50fd6d843624f3335fe95defe583))
+* aiohttp -&gt; 3.14.0 ([8ff080d](https://github.com/konflux-ci/mobster/commit/8ff080d28ab1e5fc7d04cfd4f5056d093b4a90a7))
+* **capture_builder_content_workflow:** moved builder_imgs to extra_image ([75c8b4e](https://github.com/konflux-ci/mobster/commit/75c8b4e43b47cecb083ed9c0d9ea79ce7d454473))
+* code review fixes and added more unit tests ([58d5781](https://github.com/konflux-ci/mobster/commit/58d5781e886a97196a2904ee44ca7a3af510ebeb))
+* deleted unused files & other minor fixes ([948fb04](https://github.com/konflux-ci/mobster/commit/948fb041a96925f082b7485c58950590ef0de3c4))
+* fix CI failures ([f3f5f6c](https://github.com/konflux-ci/mobster/commit/f3f5f6c336d146530fcc88441ca26ef64b52d2dc))
+* fix CI failures ([538a62d](https://github.com/konflux-ci/mobster/commit/538a62d1812131f84d350e2288b3d53b65d71446))
+* fixed component_img spdx_id mismatch & finalized asserts ([dbdd9ee](https://github.com/konflux-ci/mobster/commit/dbdd9ee06ab6fecd5b6c47b5daea27cf75e86556))
+* fixed purls ([8eaa12a](https://github.com/konflux-ci/mobster/commit/8eaa12a7493e0b5989cd0d5ee16099cf3e761929))
+* **ISV-6236:** added skips to failing tests ([4fae800](https://github.com/konflux-ci/mobster/commit/4fae800ae7c34cf836fbf4991d43afccb492dbd8))
+* **ISV-6236:** trued up purls/pullspecs/etc ([7932ce4](https://github.com/konflux-ci/mobster/commit/7932ce420e5bf1d65dc2b8499942b9420eb09228))
+* **ISV-6818:** Update the merge sboms workflow. ([835e9eb](https://github.com/konflux-ci/mobster/commit/835e9eb86595100cab942a38c260398ebddb3dc8))
+* **ISV-6818:** Update the purl key normalization function for merge workflow ([e1e5019](https://github.com/konflux-ci/mobster/commit/e1e5019ef2032bebe45f2ebe31d7158abe20c926))
+* **ISV-6818:** Update the SBOM merge process to prevent duplication. ([cf24a86](https://github.com/konflux-ci/mobster/commit/cf24a8625f0c2deee0b71f4097d6700344ae5870))
+* **ISV-6818:** Update the SBOM merge process to prevent duplication. ([c82f3f6](https://github.com/konflux-ci/mobster/commit/c82f3f653213e1093d06f43c614b65b8127b9e3b))
+* **ISV-6997:** normalize --arch flag to OCI format before use ([216209a](https://github.com/konflux-ci/mobster/commit/216209a6ded6e8fe02e6b33b69d774c0c120c316))
+* **ISV-6997:** normalize --arch flag to OCI format before use ([0de5ef2](https://github.com/konflux-ci/mobster/commit/0de5ef294eaca33186847960f425863cdaa498be))
+* **ISV-7175:** ImageData now parses pullspecs with tags and/or digests ([abdd36d](https://github.com/konflux-ci/mobster/commit/abdd36d3277e30878e8fde64806fb613c389cb66))
+* **ISV-7175:** ImageData now parses pullspecs with tags and/or digests ([0bf8461](https://github.com/konflux-ci/mobster/commit/0bf8461450f65d623cdc8a1177b37cd523a0fe67))
+* **ISV-7175:** removed image_arch from certain to_image calls for parity ([8367b81](https://github.com/konflux-ci/mobster/commit/8367b815db72e3fb5c7123e30cbbdd955f1e0330))
+* **ISV-7294:** address comments ([cd4df85](https://github.com/konflux-ci/mobster/commit/cd4df8539bbfc5ede8513df7be18186479624667))
+* **ISV-7327:** deduplicate documentation ([0d16b6d](https://github.com/konflux-ci/mobster/commit/0d16b6de81c70f5cee410be6bf3bf651a0376238))
+* **ISV-7327:** update agents & contributing ([98f8ff5](https://github.com/konflux-ci/mobster/commit/98f8ff5529482a6e1acecdf128855a8aaaa9af94))
+* **ISV-7327:** update agents & contributing ([1e4bdf7](https://github.com/konflux-ci/mobster/commit/1e4bdf7cbe07723768ff32d79a1ab24118434301))
+* log correct number of remaining packages ([74baf6d](https://github.com/konflux-ci/mobster/commit/74baf6d10875dc456c34684a57a563445131c788))
+* log correct number of remaining packages ([b29ca08](https://github.com/konflux-ci/mobster/commit/b29ca08fbf7ee0a00b10ff97efd8d898f43b3ec2))
+* pip-audit ([d9e01d6](https://github.com/konflux-ci/mobster/commit/d9e01d63a176e08f132bb0572c117ca7801c8a64))
+* ran ruff format ([66c8337](https://github.com/konflux-ci/mobster/commit/66c83371d45541446f80ba91ff973a47e664b7c8))
+* re-enable test deactivated by mistake ([782d78e](https://github.com/konflux-ci/mobster/commit/782d78ea9b76be6d45b178cc6978d320e20bf0d3))
+* rebased and resolved merge conflicts ([170f3a0](https://github.com/konflux-ci/mobster/commit/170f3a06fe898cc796598a4c6bda962a1fc2f1dd))
+* rebased, formatting and error checking fixes ([cd8f9fb](https://github.com/konflux-ci/mobster/commit/cd8f9fb77dafe8b907905d0f5f822ea74d663a6b))
+* remove test_builder_content_duplicate_from_parent; rename another test ([a3f2cbc](https://github.com/konflux-ci/mobster/commit/a3f2cbc8f944877e664de7050c257f1984087448))
+* removed duplicate test & reformatted ([fe4ef21](https://github.com/konflux-ci/mobster/commit/fe4ef21d07aa8896fa12233786ffb8ae81ac39a3))
+* removed parent/grandparent images from build metadata ([0b8efdf](https://github.com/konflux-ci/mobster/commit/0b8efdf3fb6c4439a73aac9f9e340ef10e9c3c79))
+* removed unused function ([d9792e3](https://github.com/konflux-ci/mobster/commit/d9792e31fb4f55b5d52b427fd94fcb81dbacdc18))
+* SBOMPackage.to_metadata() now adds checksum and dependency_of_purl ([54468ce](https://github.com/konflux-ci/mobster/commit/54468ce8c523e84df5dcd168eac772e1bde052d3))
+* skipped test_builder_content (it cannot work due to a bug currently) ([713559b](https://github.com/konflux-ci/mobster/commit/713559bf7ab6a487b09b2691da18d4699a041bc7))
+* **test_builder_content:** added intermediate package to build metadata ([9f66aff](https://github.com/konflux-ci/mobster/commit/9f66aff213b7460a6c378e1af97d93c582d17747))
+* use verify_relationships directly instead of ([d6b39c0](https://github.com/konflux-ci/mobster/commit/d6b39c0388a554feae1894980bd115b4e3c095dc))
+* verify_relationships now supports filtering by specific relationshiptype ([bc449c2](https://github.com/konflux-ci/mobster/commit/bc449c24e7b95b43ec995c8b2b10b559e4921811))
+
+
+### Documentation
+
+* add ADR directory with first architecture decision record ([3fe4038](https://github.com/konflux-ci/mobster/commit/3fe4038280103c1bfb5b8e2d971755385c11bb11))
+* add ADRs for dual SBOM format support and asyncio usage ([95399a0](https://github.com/konflux-ci/mobster/commit/95399a09aaa4158fa1c674bf4470c2dcc77cb92f))
+* add CONTRIBUTING guide and improve README structure ([2cf6998](https://github.com/konflux-ci/mobster/commit/2cf6998bb1385bf49e588a5a612ec49395c0a40d))
+* add CONTRIBUTING guide and improve README structure ([389df29](https://github.com/konflux-ci/mobster/commit/389df292f2d24195ab6b793ff8840034c23f7706))
+* add Pattern References section to CLAUDE.md ([850d54f](https://github.com/konflux-ci/mobster/commit/850d54feb7859efc3eaaa2347ce29d564e87ce40))
+* add Usage section to README and fix augment command examples ([7f5ab73](https://github.com/konflux-ci/mobster/commit/7f5ab73a1c969e5a1d927d9607d3f2b2c781d6ea))
+* added docstring for make_metadata_yaml ([73f552a](https://github.com/konflux-ci/mobster/commit/73f552a02f5847a2b1c00256c06783c26a5cec2b))
+* docstring update ([0120d7f](https://github.com/konflux-ci/mobster/commit/0120d7f60aba472987edce747ebef3af768dc68f))
+* fix incorrect docstring for test_builder_content_missing_purl ([463911a](https://github.com/konflux-ci/mobster/commit/463911a6e5b4910f98ab0940fa7018b6d9f0eaaa))
+* **ISV-7327:** update the context description ([e031e2b](https://github.com/konflux-ci/mobster/commit/e031e2bf347ea0ed322f6028209eb9cdab1d39d4))
+* Remove obsolete CLAUDE.md ([522ad61](https://github.com/konflux-ci/mobster/commit/522ad6171bed91809c5a235b83090c41fcb671f5))
+* Remove obsolete CLAUDE.md ([978d9bd](https://github.com/konflux-ci/mobster/commit/978d9bdeb70d9363e20c225615b0d8a50fe4c570))
+
 ## [2.0.0](https://github.com/konflux-ci/mobster/compare/v1.2.0...v2.0.0) (2026-04-16)
 
 

@@ -24,105 +24,19 @@ from mobster.cmd.generate.oci_image.spdx_utils import (
     find_spdx_root_relationships,
     get_annotations_by_spdx_id,
     is_virtual_root,
-    normalize_actor,
-    normalize_package,
-    normalize_red_hat_creator,
-    normalize_sbom,
     redirect_current_roots_to_new_root,
     redirect_spdx_virtual_root_to_new_root,
     update_package_in_spdx_sbom,
 )
+from mobster.error import BuilderContextualizationError
 from mobster.image import Image
 from mobster.sbom.spdx import (
-    get_mobster_tool_string,
+    SPDXId,
     get_package_purl,
     get_red_hat_org_string,
+    normalize_red_hat_creator,
 )
 from tests.conftest import create_annotation_with_spdx_id
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ["actor", "expected_output"],
-    [
-        ("foo", "Tool: foo"),
-        ("Tool: foo", "Tool: foo"),
-        ("Person: foo", "Person: foo"),
-        ("Organization: foo", "Organization: foo"),
-        ("NOASSERTION", "NOASSERTION"),
-    ],
-)
-async def test_normalize_actor(actor: str, expected_output: str) -> None:
-    assert await normalize_actor(actor) == expected_output
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ["input_package_dict", "expected_output_dict"],
-    [
-        (
-            {"SPDXID": "SPDXRef-foo"},
-            {"SPDXID": "SPDXRef-foo", "downloadLocation": "NOASSERTION", "name": ""},
-        ),
-        (
-            {
-                "name": "foo",
-                "supplier": "bar",
-            },
-            {
-                "name": "foo",
-                "supplier": "Tool: bar",
-                "downloadLocation": "NOASSERTION",
-            },
-        ),
-    ],
-)
-async def test_normalize_package(
-    input_package_dict: dict[str, Any], expected_output_dict: dict[str, Any]
-) -> None:
-    package_dict = input_package_dict.copy()
-    await normalize_package(package_dict)
-    assert package_dict == expected_output_dict
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ["input_sbom_dict", "expected_sbom_dict"],
-    [
-        (
-            {"packages": [{"SPDXID": "SPDXRef-foo"}]},
-            {
-                "SPDXID": "SPDXRef-DOCUMENT",
-                "dataLicense": "CC0-1.0",
-                "spdxVersion": "SPDX-2.3",
-                "documentNamespace": "https://konflux-ci.dev/spdxdocs/"
-                "MOBSTER:UNFILLED_NAME (please update this field)-1",
-                "name": "MOBSTER:UNFILLED_NAME (please update this field)",
-                "creationInfo": {
-                    "created": "1970-01-01T00:00:00Z",
-                    "creators": [get_red_hat_org_string(), get_mobster_tool_string()],
-                },
-                "packages": [
-                    {
-                        "SPDXID": "SPDXRef-foo",
-                        "downloadLocation": "NOASSERTION",
-                        "name": "",
-                    }
-                ],
-            },
-        )
-    ],
-)
-@patch("mobster.sbom.spdx.uuid4")
-async def test_normalize_sbom(
-    mock_uuid: MagicMock,
-    input_sbom_dict: dict[str, Any],
-    expected_sbom_dict: dict[str, Any],
-) -> None:
-    mock_uuid.return_value = 1
-    sbom_dict = input_sbom_dict.copy()
-    await normalize_sbom(sbom_dict)
-    assert sbom_dict == expected_sbom_dict
 
 
 @pytest.mark.asyncio
@@ -226,7 +140,7 @@ async def test_find_spdx_root(
     spdx_sbom_skeleton: dict[str, Any],
     sbom_fields: dict[str, Any],
     expected_relationship_object: list[Relationship],
-    expected_spdxid: list[str],
+    expected_spdxid: list[SPDXId],
     expected_package_object: list[Package],
 ) -> None:
     new_sbom = spdx_sbom_skeleton.copy()
@@ -482,7 +396,7 @@ async def test_redirect_current_roots_to_new_root(
     spdx_sbom_skeleton: dict[str, Any],
     additional_fields: dict[str, Any],
     expected_outcome: Document,
-    new_root_spdxid: str,
+    new_root_spdxid: SPDXId,
 ) -> None:
     new_sbom = spdx_sbom_skeleton.copy()
     new_sbom.update(additional_fields)
@@ -847,7 +761,7 @@ async def test_update_package_in_spdx_sbom(
 )
 def test_get_annotations_by_spdx_id(
     doc_annotations: list[Annotation] | None,
-    spdx_id: str,
+    spdx_id: SPDXId,
     expected_length: int,
 ) -> None:
     """Test get_annotations_by_spdx_id function with various document configurations."""
@@ -1246,6 +1160,42 @@ def test_document_index_ensure_intermediate_image(
     # return the same package
     intermediate_ctx2 = index.ensure_intermediate_image_package(builder_ctx)
     assert intermediate_ctx.pkg.spdx_id == intermediate_ctx2.pkg.spdx_id
+
+
+def test_document_index_rejects_reusing_inherited_intermediate(
+    builder_image_document: Document,
+) -> None:
+    """Reject an ancestor intermediate when contextualizing the current image."""
+    inherited_intermediate_id = "SPDXRef-image-builder-intermediate"
+    builder_image_document.packages.append(
+        Package(
+            spdx_id=inherited_intermediate_id,
+            name="inherited-intermediate",
+            download_location=SpdxNoAssertion(),
+            files_analyzed=False,
+        )
+    )
+    builder_image_document.relationships.append(
+        Relationship(
+            spdx_element_id=inherited_intermediate_id,
+            relationship_type=RelationshipType.DESCENDANT_OF,
+            related_spdx_element_id="SPDXRef-image-builder",
+        )
+    )
+    builder_image_document.annotations.append(
+        KonfluxAnnotationManager.intermediate_image(
+            inherited_intermediate_id, stage_index=1
+        )
+    )
+
+    index = DocumentIndexOCI(builder_image_document)
+    builder_ctx = index.package_by_spdx_id("SPDXRef-image-builder")
+
+    with pytest.raises(
+        BuilderContextualizationError,
+        match="Cannot reuse inherited intermediate image package",
+    ):
+        index.ensure_intermediate_image_package(builder_ctx)
 
 
 def test_document_index_reparent_relationship(

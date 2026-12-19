@@ -9,13 +9,13 @@ from spdx_tools.spdx.model.document import (
 )
 
 from mobster.cmd.generate.oci_image.constants import BUILDER_IMAGE_PROPERTY
-from mobster.cmd.generate.oci_image.cyclonedx_wrapper import CycloneDX1BomWrapper
 from mobster.cmd.generate.oci_image.spdx_utils import (
     update_package_in_spdx_sbom,
     update_sbom_name_and_namespace,
 )
 from mobster.image import Image
 from mobster.sbom.cyclonedx import get_component
+from mobster.sbom.cyclonedx_wrapper import CycloneDX1BomWrapper
 
 
 async def update_component_in_cyclonedx_sbom(

@@ -18,16 +18,25 @@ image:
   pullspec: example.com/foo:1.2.3
   digest: sha256:bf07a7fbb825fc0aae7bf4a1177b2b31fcf8a3feeaf7092761e18c859ee52a9c
 
-# for images used directly to build the OCI image:
-base_images:
-- pullspec: example.com/bar:4.5.6
+# base (parent) image of the final stage (FROM in the last stage):
+base_image:
+  pullspec: example.com/bar:4.5.6
   digest: sha256:b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c
 
-# for other images used in the OCI image (i.e. for copying files):
+# base images of builder stages (non-final FROM stages):
+builder_base_images:
+- pullspec: example.com/builder:1.0
+  digest: sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2
+
+# for other images used in the OCI image (COPY --from=image:tag):
 extra_images:
 - pullspec: example.com/baz:7.8.9
   digest: sha256:7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730
 ```
+
+Note: `base_image` is absent when the final stage is `FROM scratch` or
+`FROM oci-archive:...`. `builder_base_images` and `extra_images` are empty
+lists when there are no builder stages or external image references.
 
 
 You can easily generate this metadata using buildprobe (see
@@ -43,7 +52,7 @@ mobster --verbose  generate oci-image \
 --from-syft tests/sbom/test_merge_data/cyclonedx/syft-sboms/pip-e2e-test.bom.json \
 --from-syft tests/sbom/test_merge_data/cyclonedx/syft-sboms/ubi-micro.bom.json \
 --from-hermeto tests/sbom/test_merge_data/cyclonedx/cachi2.bom.json \
---metadata-path tests/data/dockerfiles/somewhat_believable_sample/metadata.yaml
+--metadata-path tests/data/buildprobe_metadata/metadata_multistage_base_with_builder_and_extra.yaml
 ```
 
 ## List of arguments
@@ -56,6 +65,13 @@ mobster --verbose  generate oci-image \
 - `--output` -- where to save the SBOM. prints it to STDOUT if this is not specified
 - `--arch` -- Image architecture in OCI format (e.g., `amd64`, `arm64`, `ppc64le`, `s390x`). Linux kernel format values (e.g., `x86_64`, `aarch64`) are also accepted and normalized automatically to the OCI format. Defaults to the architecture of the current system.
 - `--skip-validation` -- skips validation of the SBOM
+- `--additional-base-image` -- base (builder) image to add, can be specified multiple times. Expects the format `<registry>/<repository>:<tag>@sha256:<digest value>`.
+- `--build-metadata-path` -- points to a builder content metadata JSON file produced by [capo](https://github.com/konflux-ci/capo). Required for builder content contextualization.
+
+### Deprecated arguments (will be removed in future versions and fully replaced by --metadata-path)
+- `--parsed-dockerfile-path` -- points to a dockerfile processed by `dockerfile-json`. Use `--metadata-path` instead.
+- `--base-image-digest-file` -- points to a file with digests for images used in Dockerfile. Expected format: `<registry>/<repository>:<tag> <registry>/<repository>:<tag>@sha256:<digest>`. Use `--metadata-path` instead.
+- `--dockerfile-target` -- the name of the build target from the Dockerfile. Use `--metadata-path` instead.
 
 ## Generating a (non-hermetic) SBOM from scratch
 
@@ -99,6 +115,25 @@ mobster generate \
 Once the command is complete, you should see the full Mobster SBOM in
 `full-sbom.json` in your working directory.
 
+### Deprecated: using dockerfile-json instead of buildprobe
+
+For backward compatibility, you can still use the deprecated `dockerfile-json`
+based workflow. 
+Note: This path only supports parent contextualization (no builder content).
+It will be removed in a future version. Full contextualization parent + builder
+content can be achieved only by use of the --metadata-path argument.
+
+```sh
+mobster generate \
+	--output full-sbom.json \
+	oci-image \
+	--from-syft syft.json \
+	--parsed-dockerfile-path containerfile.json \
+	--base-image-digest-file base_images_digests.txt \
+	--image-pullspec quay.io/konflux-ci/mobster:latest \
+	--image-digest sha256:1234567890abcdef...
+```
+
 ## Contextual SBOM
 
 Contextual SBOM is a feature that establishes relationships between container images and their parent
@@ -112,44 +147,90 @@ It aims to set clear expectations about the feature by defining the requirements
 explaining how it is assembled and structured, outlining potential future changes, and describing
 its benefits and limitations.
 
-* Feature will be released gradually. Planned features:
+* Release status:
     * ✅ **Contextual SBOM for non-hermetic build**
         * identification of the base image content in component in non-hermetic build
         * achieved by matching packages from the base image SBOM to the component
           SBOM and marking their origin with relationships
-    * ⏳ **Builder content contextualization**
-        * identification of the content copied from multistage build stages to component
-        * acquired by generating an SBOM from content copied from builder images
-          and merged into the final SBOM to indicate the origin of that content
+    * ✅ **Builder content contextualization**
+        * identification of the origin of the content copied from multistage build stages
+          to component
+        * achieved by tracing content from builder and intermediate images
+          using buildah build artifacts and reparenting packages in the
+          component SBOM to their origin builder or intermediate images
     * ⏳ **Contextual SBOM for hermetic build**
-        * differentiation of the base image content and component content in hermetic build
+        * differentiation of the base image content, builder content and component content
+          in hermetic build
         * assembled from base image content, hermeto content and - in multistage builds -
           builder content
 
 
 ## Requirements for executing Contextual SBOM workflow
-* Base image of the component must be built by konflux and must have SBOM attached
-* Attached base image SBOM must be in SPDX format with version 2.X.
 * `--contextualize` flag is present
+* `--metadata-path` is provided - buildprobe metadata YAML describing participating
+  images (base image, builder base images, extra images). Generated by
+  [buildprobe](https://github.com/konflux-ci/capo) from buildah storage after the build.
+* For parent content contextualization: base image of the component must have
+  an SBOM attached (e.g. via cosign) in SPDX format with version 2.X.
+  When the final stage is `FROM scratch` or `FROM oci-archive:...`, parent
+  contextualization is skipped but builder content contextualization still proceeds.
+* For builder content contextualization: `--build-metadata-path` is provided - JSON file
+  containing per-package metadata - PURL, origin type (builder base image or intermediate
+  image), source pullspec - produced by
+  [capo](https://github.com/konflux-ci/capo) from buildah build artifacts.
+  The image must be built with buildah >= 1.44.0 using `--save-stages --stage-labels`
+  flags so that intermediate images are preserved and labeled for capo to identify
+  them for correct resolving of the origin of the content.
 
-If requirements are not fulfilled, non-contextual SBOM will be produced.
+If any requirement is not met, non-contextual SBOM will be produced.
+Note: if `--build-metadata-path` is omitted, parent contextualization still proceeds
+but builder content is skipped with warning. This is not a recommended usage - it exists
+to preserve backward compatibility and for experimentation purposes.
+Users should be aware that the resulting SBOM will be incomplete for multistage builds
+(a warning is logged in this case).
+Parent and builder content contextualization are treated as an atomic operation:
+if parent contextualization fails (e.g. parent SBOM cannot be downloaded),
+builder content contextualization is not attempted.
+If builder content contextualization fails, parent contextualization is rolled back.
+In both cases, non-contextual SBOM is produced.
 
 
 ## Functional breakdown
 * Feature profoundly changes relationship structure of the SBOM
     * **Non-contextual SBOM:** Relationships capture only first base image as component ancestor.
-      All package relationships point to component. There is no concept of the base/parent
-      image content, origin of the packages is unknown. Those are all SBOMs produced before
-      contextualization.
+      All package relationships point to component. There is no concept of the base/parent or
+      builder image content, origin of the packages is unknown. Those are all SBOMs produced
+      before contextualization.
     * **Contextual SBOM:** Relationships capture all base images as component ancestors in
-      ordered chain up to last non-contextualized ancestor. Package relationships point
-      to those ancestors (or component itself) indicating origin of the package.
-* Mechanism of Contextual SBOM is different for the hermetic and non-hermetic build.
+      ordered chain up to last non-contextualized ancestor. In multistage builds,
+      builder base images are captured as build tools of the component.
+      When a builder stage installs or creates content on top of its base image
+      (via RUN, COPY, etc.) and that content is copied to the final image,
+      an intermediate image is created in the SBOM representing that modified state.
+      If no such content is detected, only the builder base image appears.
+      Package relationships point to their actual origin - parent image (or its
+      ancestors), builder base image (package already present in the builder image before
+      the build), intermediate image (package installed or created during the builder
+      stage), or component itself (package installed in the final stage) defining true
+      origin all of the content present in the component.
+* Mechanism of Contextual SBOM assembly is different for the hermetic and non-hermetic build.
+  Non-hermetic builds use **matching** - syft scans the final image and packages are mapped
+  between parent and component SBOMs by unique identifiers (checksum, verification code, PURL).
+  In multistage builds, capo output is used to reparent matched packages to their origin
+  builder or intermediate images.
+  Hermetic builds use **assembly** — the SBOM is composed from downloaded parent content,
+  hermeto content (component-only and intermediate, from verified lockfile) and builder
+  content (from capo).
+  Matching is still used but differently: to reparent intermediate content in hermeto's
+  lockfile and to identify and remove packages removed at build time from the parent image.
+  Syft scan of the component is not used in the final SBOM - it serves only as a helper
+  for removed-at-build-time detection. This results in a more accurate SBOM with less
+  dependence on syft.
 * Comparing to non-contextual SBOM, **all packages remain present**; none are removed.
-* Gradual changes will remain **backward compatible** and will build on each other,
-  resulting in a richer and more accurate SBOM (e.g., base image content identification
-  in non-hermetic builds will later be enhanced with builder content for components with
-  multistage builds, forming the foundation for contextual SBOMs in hermetic builds).
+* Changes are **backward compatible** and build on each other,
+  resulting in a richer and more accurate SBOM. Base image content identification
+  in non-hermetic builds has been enhanced with builder content for components with
+  multistage builds, forming the foundation for contextual SBOMs in hermetic builds.
 * Contextual SBOMs are designed to be **self-assembling** and this works across hermetic and
   non-hermetic builds interchangeably and also with contextualized or non-contextualized
   parent SBOMs. 
@@ -157,67 +238,89 @@ If requirements are not fulfilled, non-contextual SBOM will be produced.
   SBOM is sourced from hermetic or non-hermetic build, or if it is contextualized or
   non-contextualized. It also means that if parent SBOM is contextualized (is aware of its 
   parent - or component's grandparent content), contextual information is preserved and
-  passed to the component.
+  passed to the component. This includes the inherited image graph: parent,
+  ancestor, builder, additional, and intermediate image packages, together with
+  their annotations and relationships.
 * Contextual SBOM mechanism can be disabled by _not_ including `--contextualize` flag in
   `mobster generate oci-image` command - in that case, non-contextual SBOM will be produced.
 
 
 ### Contextual SBOM for non-hermetic build
-Contextual SBOM for non-hermetic build is achieved by generating syft-based component SBOM,
-downloading a SBOM of the base image (if exists and has SPDX format) and matching packages
-from parent to component according to the chosen identifiers.
-`CONTAINS` relationships of the matched packages are modified in component SBOM indicating
-source of origin shifting relationships from component to parent or grandparents.
+
+Contextual SBOM for non-hermetic build consists of two steps:
+
+**Parent content contextualization:** Syft scans the final image to produce a component SBOM.
+A SBOM of the base (parent) image is downloaded (if it exists and is in SPDX format) and
+packages are matched from parent to component by unique identifiers (checksum, verification
+code, PURL). `CONTAINS` relationships of matched packages are shifted from the component
+to their origin parent or grandparent images.
+
+**Builder content contextualization:** For multistage builds, capo traces only the content
+that was actually copied from builder stages to the final image. Starting from COPY
+instructions in the final stage, it follows the source paths back through builder stages
+and diffs intermediate images against their builder base images to identify whether the
+copied content originated from the builder base image or was installed during the builder
+stage. Packages in the component SBOM that match capo's output are reparented
+to their origin builder base or intermediate images. No packages are added or removed —
+builder-copied content is already present in the component SBOM from the syft scan;
+capo's metadata only provides the origin information for reparenting.
 
 _Warning:_ Matching mechanism is not perfect, because SPDX specification is missing
-consistent unique identifier across different packages and thus Contextual SBOM for
-non-hermetic build is for now the best effort considering differentiation between content
-added by component and its parent content. This means that not all content from parent
-can be identified in component. This might be improved in future versions.
-For now for every such Contextual SBOM document produced in non-hermetic build one can say:
-- this portion of the identified packages is sourced from parent (or grandparents)
-  of the component
-- packages that were not matched could be sourced either from parent (or
-  grandparents) or they were installed in component (in fact, this is current
-  state in non-contextual SBOM)
-
-
-### Builder content contextualization
-Builder content is any content copied from builder images in multistage builds. This content
-will be identified by inspection of build layers in local buildah build artifacts storage.
-From this content, an SPDX SBOM is generated. The relationships will describe the origin of
-copied content from specific builder images, and this partial SBOM is subsequently merged
-into the final Contextual SBOM. This content;
-- will be produced only within contextual SBOM workflow for components with
-  multistage build
-- will be deduplicated against Contextual SBOM from non-hermetic build (builder packages
-  should be already captured in syft component scan)
-- will serve as last step for Contextual SBOM for hermetic build enablement
+a consistent unique identifier across different packages and thus Contextual SBOM for
+non-hermetic build is for now the best effort. Package with missing unique identifier is
+named as anonymous. Anonymous package situated in parent cannot be matched in component, and
+anonymous package in component cannot be matched with any parent package to be contextualized
+(tracked up the image chain) - their source origin cannot be determined.
+Also from the perspective of the builder content, capo excludes anonymous packages from
+its builder metadata output.
+This might be improved in future versions by flagging such anonymous packages in SBOM
+making them more visible.
+For every Contextual SBOM document produced in non-hermetic build, packages fall into
+one of the following categories:
+- **contextualized to parent** - matched and reparented to parent or grandparent image
+- **contextualized to builder** - matched and reparented to builder base or intermediate image
+- **component-only** - has unique identifier but was not matched to parent or builder content;
+  considered as installed in the final stage
+- **anonymous** - missing unique identifier; origin cannot be determined
 
 
 ### Contextual SBOM for hermetic build
-Contextual SBOM for hermetic build is not produced by matching of the packages between two
-SPDX documents but assembled from two (single-stage builds) or three (multi-stage builds)
-SBOMs:
-1. Downloaded parent content (if not available, contextual SBOM is skipped and non-contextual 
-   SBOM will be produced) defines the content of the base image. Might be previously
-   contextualized or not.
-2. Hermeto content is representation of content installed in component on the top of base
-   image (not including builder content - hermeto cannot see it)
-3. [In case of multistage builds] - Builder content defines the content copied from multistage
-   build stages to the component.
 
+Unlike non-hermetic builds, hermetic Contextual SBOM is not produced by matching packages
+between two independently scanned SBOMs. Instead, it is **assembled** from two
+(single-stage builds) or three (multi-stage builds) content sources:
 
-Assembling SBOM this way is reducing dependence on syft - no syft scan has to be performed on
-built component, no deduplication is done with hermeto SBOM afterward. Another benefit of hermetic
-build contextual SBOMs is, the more ancestors of a component are built hermetically, the less
-Syft-detected content will appear in the component’s SBOM.
-Warning: It is important to understand that a downloaded parent SBOM content may be affected by
-the component’s build process (some packages may be removed during build, for example `dnf update
-package` will update `package` but also may remove other packages by resolving dependency tree).
-This could occasionally result false positives in the resulting SBOM sourced from parent content.
+1. **Downloaded parent content** - defines the content of the base image. May be previously
+   contextualized or not. If not available, contextualization is skipped and non-contextual
+   SBOM is produced. Before assembly it must be cleaned from packages removed at build time -
+   a syft scan of the component is used as a helper to detect which parent packages are
+   no longer present in the component, but this helper scan is not included in the final
+   Contextual SBOM.
+2. **Builder content** (multistage builds only) - content copied from builder stages to the
+   component, with origin information (builder base vs intermediate) provided by capo.
+   Unlike non-hermetic builds where capo produces only metadata for reparenting existing
+   packages, hermetic builds require capo to produce a full partial SBOM (packages and
+   relationships) that is merged into the final assembled SBOM.
+3. **Hermeto content** - represents content installed in the component’s final stage on top
+   of the base image and intermediate content (content installed in builder stage over the
+   top of any builder base image). Hermeto produces a flat SBOM from the verified lockfile
+   without distinguishing between component-only and intermediate content. In multistage builds,
+   matching against capo’s builder metadata is used to separate intermediate content from
+   component-only content in hermeto’s output.
 
-# Structure of the generated SBOM (non-contextual SBOM)
+This assembly approach reduces dependence on syft. The more ancestors in an image chain are
+built hermetically, the more SBOM content comes from verified lockfiles (hermeto) rather
+than post-build scanning (syft), resulting in a more accurate SBOM.
+
+_Warning:_ Downloaded parent SBOM content may be affected by the component’s build process
+(e.g. `dnf update` may remove packages by resolving dependency tree). Packages removed at
+build time are detected using the helper syft scan and cleaned from the parent content, but
+this detection is limited to packages with unique identifiers — anonymous packages in the
+parent cannot be identified as removed and may remain as false positives in the resulting
+SBOM.
+
+# Structure of the generated SBOM
+## Non-contextual SBOM
 
 The generated SBOM has following structure:
 ```
@@ -226,12 +329,16 @@ The generated SBOM has following structure:
         - package A (CONTAINS)
         - package B (CONTAINS)
         - package C (CONTAINS)
+        - package D (CONTAINS)
+        - package E (CONTAINS)
+        - package F (CONTAINS)
+        - package G (CONTAINS)
         - base image (DESCENDANT_OF)
         - builder image 1 (BUILD_TOOL_OF)
         - builder image 2 (BUILD_TOOL_OF)
-```
+``` 
 
-# Structure of the generated SBOM (Contextual SBOM)
+## Contextual SBOM
 
 The generated SBOM has following structure:
 ```
@@ -244,5 +351,10 @@ The generated SBOM has following structure:
             - grandparent image (DESCENDANT_OF)
                 - package D (CONTAINS)
         - builder image 1 (BUILD_TOOL_OF)
+            - package E (CONTAINS)
         - builder image 2 (BUILD_TOOL_OF)
+            - package F (CONTAINS)
+            - intermediate image (DESCENDANT_OF)
+                - package G (CONTAINS)
+
 ```

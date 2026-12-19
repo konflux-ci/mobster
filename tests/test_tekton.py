@@ -12,23 +12,14 @@ from mobster.cmd.upload.upload import (
     TPAUploadReport,
     UploadConfig,
 )
-from mobster.oci.cosign import (
-    KeylessSignConfig,
-    KeylessVerifyConfig,
-    RekorConfig,
-    SignConfig,
-    StaticSignConfig,
-    VerifyConfig,
-)
-from mobster.oci.cosign.keyless import KeylessSBOMFetcher
-from mobster.oci.cosign.static import StaticKeyFetcher
+from mobster.oci import cosign
 from mobster.release import ReleaseId
 from mobster.tekton.common import upload_sboms
-from mobster.tekton.component import (
-    ProcessComponentArgs,
-    _get_cpes_from_release_data,
+from mobster.tekton.component import get_cpes_from_release_data
+from mobster.tekton.component_sbom import (
+    ComponentSBOMHandler,
+    ProcessComponentSBOMArgs,
     parse_args,
-    process_component_sboms,
 )
 
 
@@ -86,7 +77,7 @@ async def test_upload_sboms_failure_tries_s3(
 @patch("mobster.tekton.component.connect_with_s3", MagicMock(return_value=True))
 @patch("mobster.tekton.component.upload_snapshot", AsyncMock())
 @patch("mobster.tekton.component.tempfile", MagicMock())
-@patch("mobster.tekton.component.augment_component_sboms")
+@patch("mobster.tekton.component_sbom.ComponentBOMHandler.augment_component_boms")
 @patch("mobster.oci.cosign.keyless.check_tuf", MagicMock(return_value=True))
 async def test_parse_component_args_keyless(mock_augment_sboms: AsyncMock) -> None:
     relase_id = ReleaseId.new()
@@ -119,7 +110,13 @@ async def test_parse_component_args_keyless(mock_augment_sboms: AsyncMock) -> No
             "spam",
         ]
     )
-    assert parsed_args == ProcessComponentArgs(
+    expected_file_config = (
+        cosign.URLSigningConfig()
+        .set_fulcio_url("a")
+        .set_tlog_url("https://spam.example")
+        .set_issuer_url("https://foo")
+    )
+    assert parsed_args == ProcessComponentSBOMArgs(
         data_dir=Path("foo"),
         snapshot_spec=Path("foo/bar"),
         atlas_api_url="https://atlas.example",
@@ -133,31 +130,26 @@ async def test_parse_component_args_keyless(mock_augment_sboms: AsyncMock) -> No
         skip_s3_upload=False,
         augment_concurrency=8,
         attestation_concurrency=4,
-        cosign_sign_config=SignConfig(
-            keyless_config=KeylessSignConfig(
-                fulcio_url="a",
-                token_file=Path("/tmp/token"),
-            ),
-            rekor_config=RekorConfig(rekor_url="https://spam.example", rekor_key=None),
+        cosign_sign_config=cosign.SignConfig(
+            keyless_token_file=Path("/tmp/token"),
+            url_config=expected_file_config,
         ),
-        cosign_verify_config=VerifyConfig(
-            keyless_verify_config=KeylessVerifyConfig(
-                issuer_url="https://foo",
-                identity_pattern=".*",
+        cosign_verify_config=cosign.VerifyConfig(
+            keyless_verify_config=cosign.KeylessVerifyConfig(
+                identity_pattern=".*", oidc_issuer="https://foo"
             ),
-            rekor_config=RekorConfig(rekor_url="https://spam.example", rekor_key=None),
         ),
         release_data=Path("foo/spam"),
     )
-    await process_component_sboms(parsed_args)
-    assert isinstance(mock_augment_sboms.call_args.args[3], KeylessSBOMFetcher)
+    await ComponentSBOMHandler().process_component_boms(parsed_args)
+    assert isinstance(mock_augment_sboms.call_args.args[3], cosign.KeylessSBOMFetcher)
 
 
 @pytest.mark.asyncio
 @patch("mobster.tekton.component.connect_with_s3", MagicMock(return_value=True))
 @patch("mobster.tekton.component.upload_snapshot", AsyncMock())
 @patch("mobster.tekton.component.tempfile", MagicMock())
-@patch("mobster.tekton.component.augment_component_sboms")
+@patch("mobster.tekton.component_sbom.ComponentBOMHandler.augment_component_boms")
 async def test_parse_component_args_static(mock_augment_sboms: AsyncMock) -> None:
     relase_id = ReleaseId.new()
     parsed_args = parse_args(
@@ -174,8 +166,6 @@ async def test_parse_component_args_static(mock_augment_sboms: AsyncMock) -> Non
             "https://spam.example",
             "--sign-key",
             "a",
-            "--rekor-key",
-            "/tmp/public_key",
             "--verify-key",
             "/tmp/public_key_cosign",
             "--atlas-api-url",
@@ -187,7 +177,8 @@ async def test_parse_component_args_static(mock_augment_sboms: AsyncMock) -> Non
             "spam",
         ]
     )
-    assert parsed_args == ProcessComponentArgs(
+    expected_url_config = cosign.URLSigningConfig().set_tlog_url("https://spam.example")
+    assert parsed_args == ProcessComponentSBOMArgs(
         data_dir=Path("foo"),
         snapshot_spec=Path("foo/bar"),
         atlas_api_url="https://atlas.example",
@@ -201,24 +192,19 @@ async def test_parse_component_args_static(mock_augment_sboms: AsyncMock) -> Non
         skip_s3_upload=False,
         augment_concurrency=8,
         attestation_concurrency=4,
-        cosign_sign_config=SignConfig(
-            rekor_config=RekorConfig(
-                rekor_url="https://spam.example", rekor_key=Path("/tmp/public_key")
-            ),
-            static_sign_config=StaticSignConfig(
-                sign_key="a",  # type: ignore
+        cosign_sign_config=cosign.SignConfig(
+            url_config=expected_url_config,
+            static_sign_config=cosign.StaticSignConfig(
+                sign_key="a",
             ),
         ),
-        cosign_verify_config=VerifyConfig(
-            rekor_config=RekorConfig(
-                rekor_url="https://spam.example", rekor_key=Path("/tmp/public_key")
-            ),
-            static_verify_key="/tmp/public_key_cosign",  # type: ignore
+        cosign_verify_config=cosign.VerifyConfig(
+            static_verify_key="/tmp/public_key_cosign",
         ),
         release_data=Path("foo/spam"),
     )
-    await process_component_sboms(parsed_args)
-    assert isinstance(mock_augment_sboms.call_args.args[3], StaticKeyFetcher)
+    await ComponentSBOMHandler().process_component_boms(parsed_args)
+    assert isinstance(mock_augment_sboms.call_args.args[3], cosign.StaticKeyFetcher)
 
 
 @pytest.mark.asyncio
@@ -280,4 +266,4 @@ def test__get_cpes_from_release_data(
         fake_open.return_value.__enter__.return_value.read.return_value = json.dumps(
             input_json
         )
-        assert _get_cpes_from_release_data(Path("/tmp/foo")) == expected_cpes
+        assert get_cpes_from_release_data(Path("/tmp/foo")) == expected_cpes

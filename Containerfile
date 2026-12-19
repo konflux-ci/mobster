@@ -1,5 +1,5 @@
-FROM quay.io/konflux-ci/task-runner@sha256:d9feec6f2ce9b10cfb76b45ea14f83b5ed9f231de7d6083291550aebe8eb09ea AS golang
-FROM registry.access.redhat.com/ubi9/python-312@sha256:bb8fd1ba3f7c4c28f04e124654ad95bf575cf5015d768e0bd523196b9d903d52 AS builder
+FROM quay.io/konflux-ci/task-runner@sha256:ab7440e1101af1ff0418e16badede2f1590664d3189099030bf3f782371bd9da AS golang
+FROM registry.access.redhat.com/ubi9/python-312@sha256:26533737695d39d003558de435f54f52bd54879d8184a0d7038147d1ff3ea9bd AS builder
 
 # Set the working directory in the container
 WORKDIR /app
@@ -30,7 +30,7 @@ COPY src/mobster /app/src/mobster
 RUN poetry install --without dev
 
 # Use Red Hat UBI 9 Python base image for the runtime
-FROM registry.access.redhat.com/ubi9/python-312@sha256:bb8fd1ba3f7c4c28f04e124654ad95bf575cf5015d768e0bd523196b9d903d52
+FROM registry.access.redhat.com/ubi9/python-312@sha256:26533737695d39d003558de435f54f52bd54879d8184a0d7038147d1ff3ea9bd
 
 ARG TARGETARCH
 
@@ -39,7 +39,7 @@ LABEL name="mobster" \
     maintainers="The Collective team"
 
 # x-release-please-start-version
-LABEL version="2.0.0"
+LABEL version="2.6.0"
 # x-release-please-end
 
 
@@ -51,7 +51,7 @@ COPY --from=builder /app /app
 
 USER 0
 
-# Copy needed binaries for SBOM augmentation
+# Copy needed binaries for SBOM augmentation & metadata manipulation
 COPY --from=golang /usr/local/bin/oras /usr/bin/oras
 COPY --from=golang /usr/local/bin/cosign /usr/bin/cosign
 COPY --from=golang /usr/local/bin/syft /usr/bin/syft

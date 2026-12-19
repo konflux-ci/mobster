@@ -22,7 +22,6 @@ from spdx_tools.spdx.model.spdx_no_assertion import SpdxNoAssertion
 from spdx_tools.spdx.parser.jsonlikedict.json_like_dict_parser import JsonLikeDictParser
 
 from mobster import get_mobster_version
-from mobster.cmd.generate.oci_image.cyclonedx_wrapper import CycloneDX1BomWrapper
 from mobster.cmd.generate.oci_image.sbom_utils import (
     _extend_cdx_with_base_images,
     _extend_spdx_with_base_images,
@@ -30,9 +29,12 @@ from mobster.cmd.generate.oci_image.sbom_utils import (
     _get_images_and_their_annotations,
     _get_spdx_packages_from_base_images,
     extend_sbom_with_base_images,
+    get_base_images_refs_from_dockerfile,
+    get_image_objects_from_file,
     get_objects_for_base_images,
 )
 from mobster.image import Image
+from mobster.sbom.cyclonedx_wrapper import CycloneDX1BomWrapper
 
 
 @pytest.mark.asyncio
@@ -168,6 +170,105 @@ async def test_get_objects_for_base_images(
                 ),
             ],
             id="4 Stages, Stage 1 is FROM SCRATCH and 4th Stage is the same as Stage 0",
+        ),
+        pytest.param(
+            ["quay.io/example/image:builder", "quay.io/example/image:runtime"],
+            {
+                "quay.io/example/image:builder": Image.from_image_index_url_and_digest(
+                    "quay.io/example/image:builder", "sha256:1"
+                ),
+                "quay.io/example/image:runtime": Image.from_image_index_url_and_digest(
+                    "quay.io/example/image:runtime", "sha256:1"
+                ),
+            },
+            [
+                (
+                    Image.from_image_index_url_and_digest(
+                        "quay.io/example/image:builder", "sha256:1"
+                    ),
+                    [
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "0",
+                        },
+                        {"name": "konflux:container:is_base_image", "value": "true"},
+                    ],
+                )
+            ],
+            id="Builder and parent use different tags for the same resolved image",
+        ),
+        pytest.param(
+            [
+                "quay.io/example/builder:latest",
+                "quay.io/example/builder:latest",
+                "quay.io/example/parent:latest",
+            ],
+            {
+                "quay.io/example/builder:latest": Image.from_image_index_url_and_digest(
+                    "quay.io/example/builder:latest", "sha256:1"
+                ),
+                "quay.io/example/parent:latest": Image.from_image_index_url_and_digest(
+                    "quay.io/example/parent:latest", "sha256:2"
+                ),
+            },
+            [
+                (
+                    Image.from_image_index_url_and_digest(
+                        "quay.io/example/builder:latest", "sha256:1"
+                    ),
+                    [
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "0",
+                        },
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "1",
+                        },
+                    ],
+                ),
+                (
+                    Image.from_image_index_url_and_digest(
+                        "quay.io/example/parent:latest", "sha256:2"
+                    ),
+                    [{"name": "konflux:container:is_base_image", "value": "true"}],
+                ),
+            ],
+            id="Builder image is reused by two builder stages",
+        ),
+        pytest.param(
+            [
+                "quay.io/example/image:builder",
+                "quay.io/example/image:builder",
+                "quay.io/example/image:runtime",
+            ],
+            {
+                "quay.io/example/image:builder": Image.from_image_index_url_and_digest(
+                    "quay.io/example/image:builder", "sha256:1"
+                ),
+                "quay.io/example/image:runtime": Image.from_image_index_url_and_digest(
+                    "quay.io/example/image:runtime", "sha256:1"
+                ),
+            },
+            [
+                (
+                    Image.from_image_index_url_and_digest(
+                        "quay.io/example/image:builder", "sha256:1"
+                    ),
+                    [
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "0",
+                        },
+                        {
+                            "name": "konflux:container:is_builder_image:for_stage",
+                            "value": "1",
+                        },
+                        {"name": "konflux:container:is_base_image", "value": "true"},
+                    ],
+                )
+            ],
+            id="Two builder stages and the parent use the same resolved image",
         ),
     ],
 )
@@ -885,3 +986,111 @@ async def test_extend_sbom_with_base_images(
             mock_image_refs,
             mock_get_objects_for_base_images.return_value,
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ["dockerfile_sample", "target_stage", "expected_list"],
+    [
+        (1, "", ["alpine:3.10", None]),
+        (1, "build", ["alpine:3.10"]),
+        (
+            2,
+            "",
+            [
+                "registry.access.redhat.com/ubi8/ubi:latest",
+                "alpine:3.10",
+                None,
+                "registry.access.redhat.com/ubi9/ubi:latest",
+                "registry.access.redhat.com/ubi8/ubi:latest",
+            ],
+        ),
+        (
+            2,
+            "nothing",
+            [
+                "registry.access.redhat.com/ubi8/ubi:latest",
+                "alpine:3.10",
+                None,
+            ],
+        ),
+        (
+            2,
+            "foo",
+            [
+                "registry.access.redhat.com/ubi8/ubi:latest",
+                "alpine:3.10",
+                None,
+                "registry.access.redhat.com/ubi9/ubi:latest",
+            ],
+        ),
+        (
+            2,
+            "bar",
+            [
+                "registry.access.redhat.com/ubi8/ubi:latest",
+                "alpine:3.10",
+                None,
+                "registry.access.redhat.com/ubi9/ubi:latest",
+                "registry.access.redhat.com/ubi8/ubi:latest",
+            ],
+        ),
+        (
+            2,
+            "registry.access.redhat.com/ubi8/ubi:latest",
+            ["registry.access.redhat.com/ubi8/ubi:latest"],
+        ),
+    ],
+)
+async def test_get_base_images_refs_from_dockerfile(
+    dockerfile_sample: int,
+    target_stage: str,
+    expected_list: list[str | None],
+    sample1_parsed_dockerfile: dict[str, Any],
+    sample2_parsed_dockerfile: dict[str, Any],
+) -> None:
+    """Testing deprecated dockerfile-json backward compatibility."""
+    dockerfile = (
+        sample1_parsed_dockerfile
+        if dockerfile_sample == 1
+        else sample2_parsed_dockerfile
+    )
+    assert (
+        await get_base_images_refs_from_dockerfile(dockerfile, target_stage)
+        == expected_list
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ["file_content", "expected_dict"],
+    [
+        (
+            "alpine:3.10 docker.io/library/alpine:3.10"
+            "@sha256:451eee8bedcb2f029756dc3e9d73bab0e7943c1ac55cff3a4861c52a0fdd3e98\n"
+            "quay.io/foo/bar:spam quay.io/foo/bar:spam@"
+            "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            {
+                "alpine:3.10": Image(
+                    repository="docker.io/library/alpine",
+                    digest="sha256:451eee8bedcb2f029756dc3e9d73bab0e7943c1ac55cff3a4861c52a0fdd3e98",
+                    tag="3.10",
+                    domain="docker.io",
+                ),
+                "quay.io/foo/bar:spam": Image(
+                    repository="quay.io/foo/bar",
+                    digest="sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    tag="spam",
+                    domain="quay.io",
+                ),
+            },
+        )
+    ],
+)
+@patch("mobster.cmd.generate.oci_image.sbom_utils.get_base_images_digests_lines")
+async def test_get_digests_from_file(
+    mock_get_lines: MagicMock, file_content: str, expected_dict: dict[str, Image]
+) -> None:
+    """Testing deprecated dockerfile-json backward compatibility."""
+    mock_get_lines.return_value = file_content.split("\n")
+    assert await get_image_objects_from_file(MagicMock()) == expected_dict

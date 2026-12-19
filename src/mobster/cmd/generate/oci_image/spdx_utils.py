@@ -1,10 +1,12 @@
 """SPDX-2.X utilities for the generate oci-image target"""
 
+# pylint: disable=too-many-lines
+
 import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 from packageurl import PackageURL
 from spdx_tools.spdx.model.actor import Actor, ActorType
@@ -13,17 +15,18 @@ from spdx_tools.spdx.model.document import Document
 from spdx_tools.spdx.model.package import Package
 from spdx_tools.spdx.model.relationship import Relationship, RelationshipType
 from spdx_tools.spdx.model.spdx_no_assertion import SpdxNoAssertion
-from spdx_tools.spdx.parser.jsonlikedict.json_like_dict_parser import JsonLikeDictParser
 
 from mobster.cmd.generate.oci_image.constants import BUILDER_IMAGE_PROPERTY
+from mobster.error import BuilderContextualizationError
 from mobster.image import IMAGE_PKG_SPDX_PREFIX, Image
 from mobster.sbom.spdx import (
     DOC_ELEMENT_ID,
+    SPDXId,
+    deduplicate_relationships,
     get_image_package,
-    get_mobster_tool_string,
     get_namespace,
+    get_normalized_purl,
     get_package_purl,
-    get_red_hat_org_string,
 )
 
 KONFLUX_JSON_ACTOR = Actor(actor_type=ActorType.TOOL, name="konflux:jsonencoded")
@@ -34,138 +37,6 @@ class MissingBuilderAnnotation(Exception):
     Raised when an intermediate image package for an image package couldn't be
     created because it doesn't contain a builder image annotation.
     """
-
-
-async def normalize_actor(actor: str) -> str:
-    """
-    Adds a necessary actor classificator if not present.
-    This allows the SPDX library to load the actor without
-    validation issues.
-    Defaults to `TOOL`.
-    Args:
-        actor (str): The input actor.
-    Returns:
-        str: The normalized actor.
-    """
-    if not actor.upper().startswith(
-        ("TOOL: ", "ORGANIZATION: ", "PERSON: ", "NOASSERTION")
-    ):
-        return "Tool: " + actor
-    return actor
-
-
-def normalize_red_hat_creator(creators: list[str]) -> list[str]:
-    """
-    Ensure exactly one canonical "Organization: Red Hat" entry is present in
-    the creators list. Any case-insensitive variant (e.g. "Organization: red hat")
-    is removed and replaced with the correct form.
-
-    Args:
-        creators: The list of SPDX creator strings to normalize.
-
-    Returns:
-        list[str]: Updated creators list with the canonical Red Hat entry.
-    """
-    red_hat_org = get_red_hat_org_string()
-    result = [c for c in creators if c.lower() != red_hat_org.lower()]
-    result.append(red_hat_org)
-    return result
-
-
-async def normalize_package(package: dict[str, Any]) -> None:
-    """
-    Adds necessary fields to an SPDX Package to be loaded by the
-    SPDX library without validation issues.
-    Args:
-        package (dict[str, Any]): The package to be normalized.
-
-    Returns:
-        None: Nothing, changes are performed in-place.
-    """
-    if "downloadLocation" not in package:
-        package["downloadLocation"] = "NOASSERTION"
-    if "name" not in package:
-        package["name"] = ""
-    if supplier := package.get("supplier"):
-        package["supplier"] = await normalize_actor(supplier)
-
-
-async def normalize_sbom(
-    sbom: dict[str, Any], append_mobster_creator: bool = True
-) -> None:
-    """
-    Adds necessary fields to an SPDX SBOM to be loaded by the
-    SPDX library without validation issues.
-    Args:
-        sbom: The SBOM to be normalized.
-        append_mobster_creator: If Mobster should append its name as one of
-                               the creators of the SBOM.
-
-    Returns:
-        None: Nothing, changes are performed in-place.
-    """
-    if "SPDXID" not in sbom:
-        sbom["SPDXID"] = "SPDXRef-DOCUMENT"
-    if "dataLicense" not in sbom:
-        sbom["dataLicense"] = "CC0-1.0"
-    if "spdxVersion" not in sbom:
-        sbom["spdxVersion"] = "SPDX-2.3"
-    if "name" not in sbom:
-        sbom["name"] = "MOBSTER:UNFILLED_NAME (please update this field)"
-    if "documentNamespace" not in sbom:
-        sbom["documentNamespace"] = get_namespace(sbom["name"])
-
-    creation_info = sbom.get("creationInfo", {})
-    if "created" not in creation_info:
-        creation_info["created"] = "1970-01-01T00:00:00Z"
-    creators = creation_info.get("creators", [])
-    new_creators = [await normalize_actor(creator) for creator in creators]
-    new_creators = normalize_red_hat_creator(new_creators)
-    if append_mobster_creator:
-        new_creators.append(get_mobster_tool_string())
-    creation_info["creators"] = new_creators
-    sbom["creationInfo"] = creation_info
-
-    for package in sbom.get("packages", []):
-        await normalize_package(package)
-
-
-async def normalize_and_load_sbom(
-    sbom: dict[str, Any], append_mobster: bool = True
-) -> Document:
-    """
-    Normalize and load the SPDX SBOM.
-    Args:
-        sbom: The SBOM dict to normalize and load.
-        append_mobster: If Mobster should append its name as one of
-                               the creators of the SBOM.
-    Returns:
-        Loaded SPDX SBOM object.
-    """
-    await normalize_sbom(sbom, append_mobster)
-    return JsonLikeDictParser().parse(sbom)  # type: ignore[no-untyped-call]
-
-
-def get_normalized_purl(purl: str) -> str:
-    """
-    Get a normalized purl by only including fields that are valid for
-    comparison.
-
-    Args:
-        purl: purl string to normalize
-
-    Returns
-        str: the normalized purl string
-    """
-
-    purl_obj = PackageURL.from_string(purl)
-    normalized = PackageURL(
-        name=purl_obj.name,
-        type=purl_obj.type,
-        version=purl_obj.version,
-        namespace=purl_obj.namespace,
-    )
-    return normalized.to_string()
 
 
 async def update_sbom_name_and_namespace(sbom: Document, image: Image) -> None:
@@ -206,14 +77,14 @@ async def find_spdx_root_relationships(sbom: Document) -> list[Relationship]:
     return relationships
 
 
-async def find_spdx_root_packages_spdxid(sbom_doc: Document) -> list[str]:
+async def find_spdx_root_packages_spdxid(sbom_doc: Document) -> list[SPDXId]:
     """
     Finds the root element of an SPDX SBOM and returns its SPDXID.
     Args:
         sbom_doc (spdx_tools.spdx.model.document.Document): The SBOM
 
     Returns:
-        list[str]: The SPDXID of the root package
+        list[SPDXId]: The SPDXID of the root package
     """
     spdx_ids = set()
     root_relationships = await find_spdx_root_relationships(sbom_doc)
@@ -288,7 +159,7 @@ def is_syft_oci_image_root(package: Package) -> bool:
 
 
 async def redirect_spdx_virtual_root_to_new_root(
-    sbom: Document, virtual_root_id: str, new_root_id: str
+    sbom: Document, virtual_root_id: SPDXId, new_root_id: SPDXId
 ) -> None:
     """
     Redirect the relationship describing the document to a new root node.
@@ -309,14 +180,14 @@ async def redirect_spdx_virtual_root_to_new_root(
 
 
 async def redirect_current_roots_to_new_root(
-    sbom: Document, new_root_spdx_id: str
+    sbom: Document, new_root_spdx_id: SPDXId
 ) -> None:
     """
     Redirect all the current root nodes to a new root node.
 
     Args:
         sbom (dict): SBOM in JSON format.
-        new_root_spdx_id (str): New root node identifier.
+        new_root_spdx_id (SPDXId): New root node identifier.
 
     Returns:
         dict: Updated SBOM with the new root node identifier.
@@ -402,16 +273,17 @@ async def update_package_in_spdx_sbom(
     else:
         # Check existing relationships and redirect the current roots to the new root
         await redirect_current_roots_to_new_root(sbom, package.spdx_id)
+    sbom.relationships = deduplicate_relationships(sbom.relationships)
     return sbom
 
 
-def get_package_by_spdx_id(doc: Document, spdx_id: str) -> Package | None:
+def get_package_by_spdx_id(doc: Document, spdx_id: SPDXId) -> Package | None:
     """
     Gets package by spdx id from document.
 
     Args:
         doc (Document): The SPDX SBOM document to search in.
-        spdx_id (str): The SPDX SBOM ID to search for.
+        spdx_id (SPDXId): The SPDX SBOM ID to search for.
 
     Returns:
         Package | None: The package with the given spdx id, or None if not found.
@@ -422,13 +294,13 @@ def get_package_by_spdx_id(doc: Document, spdx_id: str) -> Package | None:
     )
 
 
-def get_annotations_by_spdx_id(doc: Document, spdx_id: str) -> list[Annotation]:
+def get_annotations_by_spdx_id(doc: Document, spdx_id: SPDXId) -> list[Annotation]:
     """
     Gets all annotations with the given spdx id from document.
 
     Args:
         doc (Document): The SPDX SBOM document to search in.
-        spdx_id (str): The SPDX SBOM ID to search for.
+        spdx_id (SPDXId): The SPDX SBOM ID to search for.
 
     Returns:
         list[Annotation]: The list of all annotations with the given spdx id.
@@ -440,7 +312,13 @@ class AnnotationParseError(Exception):
     """An error occurred during parsing of a Konflux annotation."""
 
 
-class AnnotationIntermediateImage:
+class AnnotationImage:
+    """Base type for parsed Konflux annotations."""
+
+    name: ClassVar[str]
+
+
+class AnnotationIntermediateImage(AnnotationImage):
     """
     Parsed Konflux intermediate image annotation.
 
@@ -454,7 +332,7 @@ class AnnotationIntermediateImage:
         self.stage_index = stage_index
 
 
-class AnnotationBuilderImage:
+class AnnotationBuilderImage(AnnotationImage):
     """
     Parsed Konflux builder image annotation.
 
@@ -468,13 +346,28 @@ class AnnotationBuilderImage:
         self.stage_index = stage_index
 
 
-class AnnotationBaseImage:
+class AnnotationBaseImage(AnnotationImage):
     """
     Parsed Konflux base image annotation. Empty, because its presence already
     signals a base image.
     """
 
     name = "konflux:container:is_base_image"
+
+
+class AnnotationAncestorImage(AnnotationImage):
+    """
+    Parsed Konflux ancestor image (grandparent
+    of the component and more recent) annotation.
+    """
+
+    name = "konflux:container:is_ancestor_image"
+
+
+class AnnotationAdditionalImage(AnnotationImage):
+    """Parsed Konflux annotation for additional builder images."""
+
+    name = "konflux:container:is_builder_image:additional_builder_image"
 
 
 class KonfluxAnnotationManager:
@@ -484,7 +377,7 @@ class KonfluxAnnotationManager:
     """
 
     @staticmethod
-    def _make_annotation(spdx_id: str, comment: dict[Any, Any]) -> Annotation:
+    def _make_annotation(spdx_id: SPDXId, comment: dict[Any, Any]) -> Annotation:
         return Annotation(
             spdx_id=spdx_id,
             annotator=KONFLUX_JSON_ACTOR,
@@ -494,7 +387,7 @@ class KonfluxAnnotationManager:
         )
 
     @staticmethod
-    def intermediate_image(spdx_id: str, stage_index: int) -> Annotation:
+    def intermediate_image(spdx_id: SPDXId, stage_index: int) -> Annotation:
         """
         Create an SPDX Annotation object for an intermediate image package.
 
@@ -512,7 +405,7 @@ class KonfluxAnnotationManager:
         return KonfluxAnnotationManager._make_annotation(spdx_id, comment)
 
     @staticmethod
-    def builder_image(spdx_id: str, stage_index: int) -> Annotation:
+    def builder_image(spdx_id: SPDXId, stage_index: int) -> Annotation:
         """
         Create an SPDX Annotation object for a builder image package.
 
@@ -531,7 +424,7 @@ class KonfluxAnnotationManager:
         return KonfluxAnnotationManager._make_annotation(spdx_id, comment)
 
     @staticmethod
-    def base_image(spdx_id: str) -> Annotation:
+    def base_image(spdx_id: SPDXId) -> Annotation:
         """
         Create an SPDX Annotation object for a base image package.
 
@@ -549,14 +442,45 @@ class KonfluxAnnotationManager:
         return KonfluxAnnotationManager._make_annotation(spdx_id, comment)
 
     @staticmethod
+    def ancestor_image(spdx_id: SPDXId) -> Annotation:
+        """
+        Create an SPDX Annotation object for an ancestor image package.
+
+        Args:
+            spdx_id: SPDX ID of the package to annotate
+
+        Returns:
+            Annotation object marking the package as an ancestor image
+        """
+        comment = {
+            "name": AnnotationAncestorImage.name,
+            "value": "true",
+        }
+
+        return KonfluxAnnotationManager._make_annotation(spdx_id, comment)
+
+    @staticmethod
+    def additional_image(spdx_id: SPDXId) -> Annotation:
+        """
+        Create an SPDX Annotation object for an additional image package.
+
+        Args:
+            spdx_id: SPDX ID of the package to annotate
+
+        Returns:
+            Annotation object marking the package as an additional image
+        """
+        comment = {
+            "name": AnnotationAdditionalImage.name,
+            "value": "true",
+        }
+
+        return KonfluxAnnotationManager._make_annotation(spdx_id, comment)
+
+    @staticmethod
     def parse(
         ann: Annotation,
-    ) -> (
-        None
-        | AnnotationIntermediateImage
-        | AnnotationBuilderImage
-        | AnnotationBaseImage
-    ):
+    ) -> AnnotationImage | None:
         """
         Parse an SPDX annotation document and return the internal
         representation or return None if it's not a Konflux annotation.
@@ -570,8 +494,8 @@ class KonfluxAnnotationManager:
         if ann.annotator != KONFLUX_JSON_ACTOR:
             return None
 
-        decoded = json.loads(ann.annotation_comment)
         try:
+            decoded = json.loads(ann.annotation_comment)
             if decoded["name"] == AnnotationIntermediateImage.name:
                 stage_index = int(decoded["value"])
                 return AnnotationIntermediateImage(stage_index)
@@ -583,7 +507,13 @@ class KonfluxAnnotationManager:
             if decoded["name"] == AnnotationBaseImage.name:
                 return AnnotationBaseImage()
 
-        except (KeyError, ValueError) as exc:
+            if decoded["name"] == AnnotationAdditionalImage.name:
+                return AnnotationAdditionalImage()
+
+            if decoded["name"] == AnnotationAncestorImage.name:
+                return AnnotationAncestorImage()
+
+        except (KeyError, ValueError, TypeError, json.JSONDecodeError) as exc:
             raise AnnotationParseError(
                 "Could not decode a Konflux annotation."
             ) from exc
@@ -634,6 +564,13 @@ class PackageContext:
         """
         return self._annotation(AnnotationIntermediateImage)
 
+    @property
+    def additional_image_annotation(self) -> AnnotationAdditionalImage | None:
+        """
+        Get the additional image annotation for this package if present.
+        """
+        return self._annotation(AnnotationAdditionalImage)
+
     def filter_parent_relationships(
         self, rel_type: RelationshipType
     ) -> list[Relationship]:
@@ -668,9 +605,10 @@ class DocumentIndexOCI:
             doc: SPDX document to index
         """
         self.doc: Document = doc
-        self._spdx_id_to_ctx: dict[str, PackageContext] = {}
+        self._spdx_id_to_ctx: dict[SPDXId, PackageContext] = {}
         self._purl_to_ctxs: dict[str, list[PackageContext]] = defaultdict(list)
         self._image_ctxs: list[PackageContext] = []
+        self._initial_intermediate_ids: set[SPDXId] = set()
 
         for pkg in self.doc.packages:
             pkg_ctx = PackageContext(
@@ -698,14 +636,20 @@ class DocumentIndexOCI:
             pkg_ctx = self._spdx_id_to_ctx[ann.spdx_id]
             pkg_ctx.annotations.append(ann)
 
-    def try_package_by_spdx_id(self, spdx_id: str) -> PackageContext | None:
+        self._initial_intermediate_ids = {
+            pkg_ctx.pkg.spdx_id
+            for pkg_ctx in self._image_ctxs
+            if pkg_ctx.intermediate_image_annotation is not None
+        }
+
+    def try_package_by_spdx_id(self, spdx_id: SPDXId) -> PackageContext | None:
         """
         Return a package from the document by SPDX ID if it exists, otherwise
         returns None.
         """
         return self._spdx_id_to_ctx.get(spdx_id)
 
-    def package_by_spdx_id(self, spdx_id: str) -> PackageContext:
+    def package_by_spdx_id(self, spdx_id: SPDXId) -> PackageContext:
         """
         Return a package from the document by SPDX ID if it exists, otherwise
         raises a KeyError.
@@ -759,7 +703,10 @@ class DocumentIndexOCI:
             PackageContext for matching builder image package, or None if not found
         """
         for img_pkg_ctx in self._image_ctxs:
-            if img_pkg_ctx.builder_image_annotation is None:
+            if (
+                img_pkg_ctx.builder_image_annotation is None
+                and img_pkg_ctx.additional_image_annotation is None
+            ):
                 continue
 
             if DocumentIndexOCI._match_image_package(img_pkg_ctx.pkg, pullspec):
@@ -771,10 +718,20 @@ class DocumentIndexOCI:
         self, builder_package_context: PackageContext
     ) -> PackageContext:
         """
-        Returns an intermediate package context equivalent for the passed
-        builder package context if it already exists in the SBOM.
+        Returns the intermediate package context associated with the passed
+        builder package context.
 
-        If it doesn't exist, a new package is created and added to the SBOM.
+        An intermediate already present when the index was created is treated
+        as inherited from an ancestor and cannot be reused for the current
+        build stage. Reuse would make intermediate-owned content ambiguous:
+        one identity would represent content from multiple concrete stages in
+        the ancestor chain. This is a temporary safeguard until builder
+        contextualization can assign distinct intermediate SPDX IDs to
+        colliding stages while preserving their image identity.
+
+        If no matching intermediate exists, a new one is created for the
+        current image and can be reused by subsequent calls in the same
+        document.
 
         Args:
             builder_package_context: Builder package context to create
@@ -786,8 +743,10 @@ class DocumentIndexOCI:
         Raises:
             MissingBuilderAnnotation: if the builder package context lacks a
                 builder annotation
+            BuilderContextualizationError: if a matching intermediate was
+                inherited from an ancestor and would be reused for the current
+                builder
         """
-
         # determine whether the intermediate package already exists
         for img_pkg_ctx in self._image_ctxs:
             if img_pkg_ctx.intermediate_image_annotation is None:
@@ -796,8 +755,17 @@ class DocumentIndexOCI:
             for rel in img_pkg_ctx.filter_parent_relationships(
                 RelationshipType.DESCENDANT_OF
             ):
-                if rel.related_spdx_element_id == builder_package_context.pkg.spdx_id:
-                    return img_pkg_ctx
+                if rel.related_spdx_element_id != builder_package_context.pkg.spdx_id:
+                    continue
+                if img_pkg_ctx.pkg.spdx_id in self._initial_intermediate_ids:
+                    raise BuilderContextualizationError(
+                        "Cannot reuse inherited intermediate image package "
+                        f"{img_pkg_ctx.pkg.spdx_id} for builder "
+                        f"{builder_package_context.pkg.spdx_id}. The intermediate "
+                        "belongs to an "
+                        "ancestor and cannot represent the current build stage."
+                    )
+                return img_pkg_ctx
 
         # it doesn't exist, create a new intermediate image package and its
         # associated relationships and annotation
@@ -871,7 +839,7 @@ class DocumentIndexOCI:
         return False
 
     def reparent_relationship(
-        self, relationship: Relationship, new_parent_spdx_id: str
+        self, relationship: Relationship, new_parent_spdx_id: SPDXId
     ) -> bool:
         """
         Change the spdx_element_id of the passed relationship to the

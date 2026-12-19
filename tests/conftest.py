@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from unittest import TestCase
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -18,7 +19,7 @@ from spdx_tools.spdx.parser.parse_anything import parse_file
 
 from mobster import get_mobster_version
 from mobster.cmd.upload.tpa import TPAClient
-from mobster.sbom.spdx import get_mobster_tool_string
+from mobster.sbom.spdx import SPDXId, get_mobster_tool_string
 
 
 @pytest.fixture
@@ -189,8 +190,10 @@ def assert_cdx_sbom(actual: Any, expected: Any) -> None:
     for key in {*actual.keys(), *expected.keys()}:
         if key in ignored_keys:
             continue
-
-        assert actual.get(key) == expected.get(key)
+        if isinstance(actual.get(key), list) and isinstance(expected.get(key), list):
+            TestCase().assertCountEqual(actual.get(key), expected.get(key))
+        else:
+            assert actual.get(key) == expected.get(key)
 
 
 def check_timestamp_isoformat(timestamp: str) -> None:
@@ -228,6 +231,20 @@ def random_digest() -> str:
     return f"sha256:{digest_hash}"
 
 
+def get_image_spdx_ids_by_digest(sbom: dict[str, Any], digest: str) -> list[str]:
+    """Return SPDX IDs of image packages with the requested OCI digest."""
+    digest_hash = digest.removeprefix("sha256:")
+    return [
+        str(package["SPDXID"])
+        for package in sbom["packages"]
+        if str(package["SPDXID"]).startswith("SPDXRef-image-")
+        and any(
+            checksum["checksumValue"] == digest_hash
+            for checksum in package.get("checksums", [])
+        )
+    ]
+
+
 @pytest.fixture(scope="session")
 def sample1_parsed_dockerfile() -> dict[str, Any]:
     with open("tests/data/dockerfiles/sample1/parsed.json") as json_file:
@@ -260,12 +277,17 @@ class GenerateOciImageCommandArgs:
     from_syft: list[Path] | None
     from_hermeto: Path | None
     metadata_path: Path | None
+    image_pullspec: str
+    image_digest: str
     output: Path | None = None
-    image_pullspec: str | None = None
-    image_digest: str | None = None
     contextualize: bool = False
     skip_validation: bool = False
     arch: str | None = None
+    build_metadata_path: Path | None = None
+    parsed_dockerfile_path: Path | None = None
+    base_image_digest_file: Path | None = None
+    dockerfile_target: str | None = None
+    additional_base_image: list[str] | None = None
 
 
 @dataclass
@@ -279,16 +301,18 @@ def test_case_spdx_with_hermeto_and_additional() -> GenerateOciImageTestCase:
     """Test case with SPDX format, hermeto BOM, and additional base images."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             from_syft=[
                 Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
             ],
             from_hermeto=Path("tests/sbom/test_merge_data/spdx/cachi2.bom.json"),
             metadata_path=Path(
-                "tests/data/dockerfiles/somewhat_believable_sample/metadata.yaml"
+                "tests/data/buildprobe_metadata/metadata_multistage_base_with_builder_and_extra.yaml"
             ),
         ),
         expected_sbom_path=Path(
-            "tests/sbom/test_oci_generate_data/generated.spdx.json"
+            "tests/sbom/test_oci_generate_data/generated_multistage_base_with_builder_and_extra.spdx.json"
         ),
     )
 
@@ -298,13 +322,15 @@ def test_case_spdx_with_hermeto_and_content_filtering() -> GenerateOciImageTestC
     """Test case with SPDX format, hermeto BOM, and filtering by architecture."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             arch="x86_64",
             from_syft=None,
             from_hermeto=Path(
                 "tests/cmd/generate/oci_image/test_hermeto_sbom_filter_data/spdx.bom.json"
             ),
             metadata_path=Path(
-                "tests/data/dockerfiles/somewhat_believable_sample/metadata_no_ubi.yaml"
+                "tests/data/buildprobe_metadata/metadata_multistage_base_with_builder_no_extra.yaml"
             ),
         ),
         expected_sbom_path=Path(
@@ -318,16 +344,18 @@ def test_case_spdx_without_hermeto_without_additional() -> GenerateOciImageTestC
     """Test case with SPDX format, no hermeto BOM, and no additional base images."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             from_syft=[
                 Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
             ],
             from_hermeto=None,
             metadata_path=Path(
-                "tests/data/dockerfiles/somewhat_believable_sample/metadata_no_tssc_or_ubi.yaml"
+                "tests/data/buildprobe_metadata/metadata_single_stage_base_no_builder_no_extra.yaml"
             ),
         ),
         expected_sbom_path=Path(
-            "tests/sbom/test_oci_generate_data/generated_without_hermet_without_additional.spdx.json"
+            "tests/sbom/test_oci_generate_data/generated_single_stage_base_no_builder_no_extra.spdx.json"
         ),
     )
 
@@ -340,8 +368,10 @@ def test_case_spdx_multiple_syft() -> GenerateOciImageTestCase:
     """
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             metadata_path=Path(
-                "tests/data/dockerfiles/somewhat_believable_sample/metadata_no_tssc_or_ubi.yaml"
+                "tests/data/buildprobe_metadata/metadata_single_stage_base_no_builder_no_extra.yaml"
             ),
             from_syft=[
                 Path(
@@ -358,12 +388,80 @@ def test_case_spdx_multiple_syft() -> GenerateOciImageTestCase:
 
 
 @pytest.fixture()
+def test_case_spdx_from_scratch() -> GenerateOciImageTestCase:
+    """Test case with SPDX format, FROM scratch (no base_image in metadata)."""
+    return GenerateOciImageTestCase(
+        args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
+            from_syft=[
+                Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
+            ],
+            from_hermeto=None,
+            metadata_path=Path(
+                "tests/data/buildprobe_metadata/metadata_multistage_from_scratch_with_builder_no_extra.yaml"
+            ),
+        ),
+        expected_sbom_path=Path(
+            "tests/sbom/test_oci_generate_data/generated_multistage_from_scratch_with_builder_no_extra.spdx.json"
+        ),
+    )
+
+
+@pytest.fixture()
+def test_case_spdx_from_scratch_single_stage() -> GenerateOciImageTestCase:
+    """
+    Test case with SPDX format, FROM scratch
+    without builder stage (component-only).
+    """
+    return GenerateOciImageTestCase(
+        args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
+            from_syft=[
+                Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
+            ],
+            from_hermeto=None,
+            metadata_path=Path(
+                "tests/data/buildprobe_metadata/metadata_single_stage_from_scratch_no_builder_no_extra.yaml"
+            ),
+        ),
+        expected_sbom_path=Path(
+            "tests/sbom/test_oci_generate_data/generated_single_stage_from_scratch_no_builder_no_extra.spdx.json"
+        ),
+    )
+
+
+@pytest.fixture()
+def test_case_spdx_with_extra_image() -> GenerateOciImageTestCase:
+    """Test case with SPDX format, external image content (COPY --from=image:tag)."""
+    return GenerateOciImageTestCase(
+        args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
+            from_syft=[
+                Path("tests/sbom/test_merge_data/spdx/syft-sboms/pip-e2e-test.bom.json")
+            ],
+            from_hermeto=None,
+            metadata_path=Path(
+                "tests/data/buildprobe_metadata/metadata_single_stage_base_with_extra_image_no_builder.yaml"
+            ),
+        ),
+        expected_sbom_path=Path(
+            "tests/sbom/test_oci_generate_data/generated_single_stage_base_with_extra_image_no_builder.spdx.json"
+        ),
+    )
+
+
+@pytest.fixture()
 def test_case_cyclonedx_with_additional() -> GenerateOciImageTestCase:
     """Test case with CycloneDX format and additional base images."""
     return GenerateOciImageTestCase(
         args=GenerateOciImageCommandArgs(
+            image_pullspec="quay.io/foobar/examplecontainer:v10",
+            image_digest="sha256:11111111111111111111111111111111",
             metadata_path=Path(
-                "tests/data/dockerfiles/somewhat_believable_sample/metadata_no_tssc.yaml"
+                "tests/data/buildprobe_metadata/metadata_single_stage_base_and_extra_image_no_builder.yaml"
             ),
             from_syft=[
                 Path(
@@ -372,7 +470,37 @@ def test_case_cyclonedx_with_additional() -> GenerateOciImageTestCase:
             ],
             from_hermeto=None,
         ),
-        expected_sbom_path=Path("tests/sbom/test_oci_generate_data/generated.cdx.json"),
+        expected_sbom_path=Path(
+            "tests/sbom/test_oci_generate_data/generated_single_stage_base_and_extra_image_no_builder.cdx.json"
+        ),
+    )
+
+
+@dataclass
+class EnrichCommandArgs:
+    sbom: Path
+    enrichment_file: Path
+    output: Path | None
+
+
+@dataclass
+class EnrichTestCase:
+    args: EnrichCommandArgs
+    expected_sbom_path: Path
+
+
+@pytest.fixture()
+def test_case_enrich_cdx_with_owasp() -> EnrichTestCase:
+    """Test case with SPDX format to enrich"""
+    return EnrichTestCase(
+        args=EnrichCommandArgs(
+            sbom=Path("tests/sbom/test_enrich_data/llm_compress_cdx.json"),
+            enrichment_file=Path(
+                "tests/sbom/test_enrich_data/tinyllama_owasp_cdx.json"
+            ),
+            output=Path("tests/sbom/test_enrich_data/enriched_sbom_test.json"),
+        ),
+        expected_sbom_path=Path("tests/sbom/test_enrich_data/enriched_sbom_cdx.json"),
     )
 
 
@@ -417,7 +545,7 @@ def spdx_parent_sbom_builder_removed() -> Document:
     )
 
 
-def create_annotation_with_spdx_id(spdx_id: str) -> Annotation:
+def create_annotation_with_spdx_id(spdx_id: SPDXId) -> Annotation:
     """Create an annotation with a specific SPDX ID."""
     return Annotation(
         spdx_id,

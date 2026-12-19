@@ -17,6 +17,7 @@ from spdx_tools.spdx.model.relationship import Relationship, RelationshipType
 from spdx_tools.spdx.model.spdx_no_assertion import SpdxNoAssertion
 
 from mobster.cmd.generate.oci_image.spdx_utils import KonfluxAnnotationManager
+from mobster.sbom.spdx import SPDXId
 
 
 @dataclass
@@ -31,7 +32,7 @@ class AnnotatedPackage:
     annotations: list[Annotation] = field(default_factory=list)
 
     @property
-    def spdx_id(self) -> str:
+    def spdx_id(self) -> SPDXId:
         return self.package.spdx_id
 
 
@@ -46,7 +47,7 @@ class SPDXPackageBuilder:
         self._name: str | None = None
         self._external_references: list[ExternalPackageRef] = []
         self._checksums: list[Checksum] = []
-        self._spdx_id: str | None = None
+        self._spdx_id: SPDXId | None = None
         self._primary_package_purpose: PackagePurpose | None = None
         self._annotations: list[Annotation] = []
         self._verification_code: PackageVerificationCode | None = None
@@ -59,7 +60,7 @@ class SPDXPackageBuilder:
         self._name = name
         return self
 
-    def spdx_id(self, spdx_id: str) -> "SPDXPackageBuilder":
+    def spdx_id(self, spdx_id: SPDXId) -> "SPDXPackageBuilder":
         self._spdx_id = spdx_id
         return self
 
@@ -80,6 +81,12 @@ class SPDXPackageBuilder:
         self._annotations.append(KonfluxAnnotationManager.builder_image("", stage))
         return self
 
+    def is_intermediate_image_for_stage_annotation(
+        self, stage: int
+    ) -> "SPDXPackageBuilder":
+        self._annotations.append(KonfluxAnnotationManager.intermediate_image("", stage))
+        return self
+
     def purl(self, purl: str) -> "SPDXPackageBuilder":
         self._external_references.append(
             ExternalPackageRef(
@@ -94,7 +101,7 @@ class SPDXPackageBuilder:
         self._primary_package_purpose = purpose
         return self
 
-    def spdx_id_from_name(self, name: str) -> str:
+    def spdx_id_from_name(self, name: str) -> SPDXId:
         """
         Generate an spdx_id from a package name, while normalizing it to use
         just alphanumeric characters plus '.' and '-'.
@@ -148,11 +155,12 @@ class SPDXSBOMBuilder:
 
     def __init__(self) -> None:
         self._name: str | None = None
-        self._root_purl: str | None = None
 
         # tuple associating parent and child package spdx_ids and the
         # relationship between them to add to the SPDX document
-        self._relationships: list[tuple[str | None, RelationshipType, str | None]] = []
+        self._relationships: list[
+            tuple[SPDXId | None, RelationshipType, SPDXId | None]
+        ] = []
 
         # packages and their associated annotations to be added to the SPDX document
         self._packages: list[AnnotatedPackage] = []
@@ -166,6 +174,25 @@ class SPDXSBOMBuilder:
             if new_pkg.spdx_id not in {pkg.spdx_id for pkg in self._packages}:
                 self._packages.append(new_pkg)
 
+    def __relate(
+        self,
+        subject: AnnotatedPackage | None,
+        objects: list[AnnotatedPackage],
+        relationship_type: RelationshipType,
+    ) -> "SPDXSBOMBuilder":
+        """
+        Add the packages and relate the subject to each object (subject
+        RELATIONSHIP_TYPE object). If the subject is None, the relationship is
+        established with the document root as the subject.
+        """
+        if subject is not None:
+            self.__extend_packages([subject])
+        self.__extend_packages(objects)
+        for obj in objects:
+            sub_spdx_id = None if subject is None else subject.spdx_id
+            self._relationships.append((sub_spdx_id, relationship_type, obj.spdx_id))
+        return self
+
     def name(self, name: str) -> "SPDXSBOMBuilder":
         """
         Set the name of the SPDX document.
@@ -173,84 +200,55 @@ class SPDXSBOMBuilder:
         self._name = name
         return self
 
-    def root_contains(self, packages: list[AnnotatedPackage]) -> "SPDXSBOMBuilder":
-        """
-        Add the passed packages to the SBOM and associate them to the root
-        package with a CONTAINS relationship.
-        """
-        self.__extend_packages(packages)
-        for pkg in packages:
-            self._relationships.append((None, RelationshipType.CONTAINS, pkg.spdx_id))
-
-        return self
-
     def root_describes(self, packages: list[AnnotatedPackage]) -> "SPDXSBOMBuilder":
         """
         Add the passed packages to the SBOM and associate them to the root
         package with a DESCRIBES relationship.
         """
-        self.__extend_packages(packages)
-        for pkg in packages:
-            self._relationships.append((None, RelationshipType.DESCRIBES, pkg.spdx_id))
-        return self
+        return self.__relate(None, packages, RelationshipType.DESCRIBES)
 
-    def root_build_tool_of(self, packages: list[AnnotatedPackage]) -> "SPDXSBOMBuilder":
+    def root_contains(self, packages: list[AnnotatedPackage]) -> "SPDXSBOMBuilder":
         """
         Add the passed packages to the SBOM and associate them to the root
-        package with a BUILD_TOOL_OF relationship (package BUILD_TOOL_OF root).
+        package with a CONTAINS relationship.
         """
-        self.__extend_packages(packages)
-        for pkg in packages:
-            self._relationships.append(
-                (pkg.spdx_id, RelationshipType.BUILD_TOOL_OF, None)
-            )
-        return self
-
-    def root_dependency_of(self, packages: list[AnnotatedPackage]) -> "SPDXSBOMBuilder":
-        """
-        Add the passed packages to the SBOM and associate them to the root
-        package with a DEPENDENCY_OF relationship.
-        """
-        self.__extend_packages(packages)
-        for pkg in packages:
-            self._relationships.append(
-                (None, RelationshipType.DEPENDENCY_OF, pkg.spdx_id)
-            )
-
-        return self
+        return self.__relate(None, packages, RelationshipType.CONTAINS)
 
     def contains(
-        self, pkg1: AnnotatedPackage, pkg2: AnnotatedPackage
+        self, subject: AnnotatedPackage, objects: list[AnnotatedPackage]
     ) -> "SPDXSBOMBuilder":
         """
         Add the passed packages to the SBOM and create a CONTAINS relationship
-        between them (pkg1 CONTAINS pkg2).
+        between them (sub CONTAINS obj).
         """
-        self.__extend_packages([pkg1, pkg2])
-        self._relationships.append(
-            (pkg1.spdx_id, RelationshipType.CONTAINS, pkg2.spdx_id)
-        )
-        return self
+        return self.__relate(subject, objects, RelationshipType.CONTAINS)
+
+    def descendant_of(
+        self, subject: AnnotatedPackage, objects: list[AnnotatedPackage]
+    ) -> "SPDXSBOMBuilder":
+        """
+        Add the passed packages to the SBOM and create a DESCENDANT_OF
+        relationship between them (sub DESCENDANT_OF obj).
+        """
+        return self.__relate(subject, objects, RelationshipType.DESCENDANT_OF)
 
     def dependency_of(
-        self, pkg1: AnnotatedPackage, pkg2: AnnotatedPackage
+        self, subject: AnnotatedPackage, objects: list[AnnotatedPackage]
     ) -> "SPDXSBOMBuilder":
         """
         Add the passed packages to the SBOM and create a DEPENDENCY_OF relationship
-        between them (pkg1 DEPENDENCY_OF pkg2).
+        between them (sub DEPENDENCY_OF obj).
         """
-        self.__extend_packages([pkg1, pkg2])
-        self._relationships.append(
-            (pkg1.spdx_id, RelationshipType.DEPENDENCY_OF, pkg2.spdx_id)
-        )
-        return self
+        return self.__relate(subject, objects, RelationshipType.DEPENDENCY_OF)
 
-    def root_purl(self, purl: str) -> "SPDXSBOMBuilder":
+    def build_tool_of(
+        self, subject: AnnotatedPackage, objects: list[AnnotatedPackage]
+    ) -> "SPDXSBOMBuilder":
         """
-        Set the root package URL.
+        Add the passed packages to the SBOM and create a BUILD_TOOL_OF relationship
+        between them (sub BUILD_TOOL_OF obj).
         """
-        self._root_purl = purl
-        return self
+        return self.__relate(subject, objects, RelationshipType.BUILD_TOOL_OF)
 
     @staticmethod
     def __add_package(
@@ -263,9 +261,9 @@ class SPDXSBOMBuilder:
     @staticmethod
     def __add_relationship(
         doc: Document,
-        spdx_id: str,
+        spdx_id: SPDXId,
         reltype: RelationshipType,
-        rel_spdx_id: str,
+        rel_spdx_id: SPDXId,
     ) -> None:
         doc.relationships.append(
             Relationship(
@@ -278,9 +276,6 @@ class SPDXSBOMBuilder:
     def build(self) -> Document:
         if self._name is None:
             raise ValueError("name is a mandatory field for an spdx document")
-
-        if self._root_purl is None:
-            raise ValueError("root purl is a mandatory field for an spdx document")
 
         creation_info = CreationInfo(
             spdx_version="SPDX-2.3",
@@ -300,7 +295,6 @@ class SPDXSBOMBuilder:
             .spdx_id(root_spdx_id)
             .name(f"./{self._name}")
             .version("v1.0.0")
-            .purl(self._root_purl)
             .primary_package_purpose(PackagePurpose.CONTAINER)
             .build()
         )

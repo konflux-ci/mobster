@@ -22,3 +22,4 @@ ignore:
   - .venv
   - node_modules/
   - .tekton/ # Directory managed by Konflux
+  - .fullsend/ # Directory managed by fullsend

@@ -36,10 +36,6 @@ async def test_generate_oci_image_syft_scan(
     # Also create index image to verify the scanner picks the right architecture
     await oci_client.create_image_index("syft-scan-image", "1.2.3", images=[image])
 
-    # Remove the digest to force mobster to calculate it again
-    image_digest = image.digest
-    image.digest = None  # type: ignore[assignment]
-
     output_sbom_path = tmp_path / "output.spdx.json"
 
     gdata = GenerateData(
@@ -51,8 +47,6 @@ async def test_generate_oci_image_syft_scan(
 
     sbom_doc = parse_file(str(gdata.output_sbom_path))
 
-    # Revert the image digest back for verification
-    image.digest = image_digest
     verify_main_oci_package(sbom_doc, image)
 
     # Verify that the SBOM contains expected packages from the Syft scan

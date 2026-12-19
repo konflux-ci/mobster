@@ -3,6 +3,7 @@ import logging
 
 import pytest
 from _pytest.logging import LogCaptureFixture
+from spdx_tools.spdx.model.package import PackagePurpose
 from spdx_tools.spdx.model.relationship import RelationshipType
 
 from mobster.cmd.generate.oci_image.contextual_sbom.builder import (
@@ -13,6 +14,7 @@ from mobster.cmd.generate.oci_image.contextual_sbom.builder import (
 )
 from mobster.cmd.generate.oci_image.contextual_sbom.constants import OriginType
 from mobster.cmd.generate.oci_image.spdx_utils import DocumentIndexOCI
+from mobster.sbom.spdx import SPDXId
 from tests.spdx_builder import SPDXPackageBuilder, SPDXSBOMBuilder
 
 
@@ -22,7 +24,8 @@ def sbom_index_two_images() -> DocumentIndexOCI:
     Fixture returning an index of an SBOM document for an OCI image with the
     following package layout:
 
-    The SBOM root package describes two image packages:
+    The SBOM root package describes the component image. Two builder images
+    have BUILD_TOOL_OF relationships to the component image:
         "SPDXRef-image-syft-1234" and "SPDXRef-image-oras-1234".
 
     The image package "SPDXRef-image-syft-1234" CONTAINS:
@@ -110,18 +113,25 @@ def sbom_index_two_images() -> DocumentIndexOCI:
         .build()
     )
 
+    component_image = (
+        SPDXPackageBuilder()
+        .name("image")
+        .spdx_id("SPDXRef-image-component")
+        .version("sha256:deadbeef")
+        .purl("pkg:oci/image@sha256:deadbeef")
+        .primary_package_purpose(PackagePurpose.CONTAINER)
+        .build()
+    )
     document = (
         SPDXSBOMBuilder()
         .name("testing-doc")
-        .root_purl("pkg:oci/image@sha256:deadbeef")
-        .root_describes([oras_img_pkg, syft_img_pkg])
-        .contains(oras_img_pkg, pkg_builder_1)
-        .contains(oras_img_pkg, pkg_intermediate)
-        .contains(oras_img_pkg, same_purl_pkg_1)
-        .contains(syft_img_pkg, pkg_builder_2)
-        .contains(syft_img_pkg, same_purl_pkg_2)
-        .dependency_of(same_purl_pkg_1, pkg_builder_1)
-        .dependency_of(same_purl_pkg_2, pkg_builder_2)
+        .root_describes([component_image])
+        .build_tool_of(oras_img_pkg, [component_image])
+        .build_tool_of(syft_img_pkg, [component_image])
+        .contains(oras_img_pkg, [pkg_builder_1, pkg_intermediate, same_purl_pkg_1])
+        .contains(syft_img_pkg, [pkg_builder_2, same_purl_pkg_2])
+        .dependency_of(same_purl_pkg_1, [pkg_builder_1])
+        .dependency_of(same_purl_pkg_2, [pkg_builder_2])
     ).build()
 
     index = DocumentIndexOCI(document)
@@ -301,7 +311,7 @@ def test_resolve_origins(sbom_index_two_images: DocumentIndexOCI) -> None:
     ) in expected_package_attribution.items():
         image_pkg = resolved.package_by_spdx_id(image_spdx_id)
 
-        contains_spdx_ids: set[str] = {
+        contains_spdx_ids: set[SPDXId] = {
             rel.related_spdx_element_id  # type: ignore
             for rel in image_pkg.filter_parent_relationships(RelationshipType.CONTAINS)
         }
@@ -359,17 +369,24 @@ def _contextualize_sbom_index() -> DocumentIndexOCI:
         .version("1.0.0")
         .build()
     )
+    component_image = (
+        SPDXPackageBuilder()
+        .name("image")
+        .spdx_id("SPDXRef-image-component")
+        .version("sha256:deadbeef")
+        .purl("pkg:oci/image@sha256:deadbeef")
+        .primary_package_purpose(PackagePurpose.CONTAINER)
+        .build()
+    )
     document = (
         SPDXSBOMBuilder()
         .name("testing-doc")
-        .root_purl("pkg:oci/image@sha256:deadbeef")
-        .root_describes([oras_img_pkg])
-        .contains(oras_img_pkg, mergo_pkg)
-        .contains(oras_img_pkg, stdlib_pkg)
-        .contains(oras_img_pkg, math_a)
-        .contains(oras_img_pkg, math_b)
-        .contains(oras_img_pkg, parent_without_purl)
-        .dependency_of(math_b, parent_without_purl)
+        .root_describes([component_image])
+        .build_tool_of(oras_img_pkg, [component_image])
+        .contains(
+            oras_img_pkg, [mergo_pkg, stdlib_pkg, math_a, math_b, parent_without_purl]
+        )
+        .dependency_of(math_b, [parent_without_purl])
     ).build()
 
     return DocumentIndexOCI(document)

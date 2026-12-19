@@ -9,6 +9,7 @@ import pytest
 from mobster.cmd.generate.oci_image.hermeto_sbom_filter import (
     filter_hermeto_sbom_by_arch,
 )
+from mobster.sbom.spdx import SPDXId
 
 
 @pytest.fixture
@@ -101,7 +102,7 @@ class TestFilterHermetoSPDXSbomByArch:
         ],
     )
     def test_filter_spdx_sbom(
-        self, target_arch: str, spdx_sbom: dict[str, Any], expected_ids: set[str]
+        self, target_arch: str, spdx_sbom: dict[str, Any], expected_ids: set[SPDXId]
     ) -> None:
         """Test filtering SBOM for a target architecture."""
 
@@ -154,6 +155,12 @@ class TestFilterHermetoCycloneDXSbomByArch:
                 ALWAYS_KEPT_CYCLONEDX_COMPONENTS
                 | {"pkg:rpm/redhat/gzip@1.12-1.el9?arch=x86_64&checksum=sha256:abc123"},
                 id="x86_64",
+            ),
+            pytest.param(
+                "amd64",
+                ALWAYS_KEPT_CYCLONEDX_COMPONENTS
+                | {"pkg:rpm/redhat/gzip@1.12-1.el9?arch=x86_64&checksum=sha256:abc123"},
+                id="x86_64-arch-identified-by-mobster",
             ),
             pytest.param(
                 "aarch64",

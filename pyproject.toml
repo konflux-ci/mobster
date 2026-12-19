@@ -1,6 +1,6 @@
 [project]
 name = "mobster"
-version = "2.0.0"
+version = "2.6.0"
 
 description = "A tool for generating and managing Software Bill of Materials (SBOM)."
 
@@ -29,7 +29,7 @@ classifiers = [
 
 dependencies = [
     "spdx-tools (>=0.8.3,<0.9.0)",
-    "cyclonedx-python-lib (==9.1.0)",
+    "cyclonedx-python-lib (==11.12.0)",
     "pydantic (>=2.11.4,<3.0.0)",
     "python-dateutil (>=2.9.0.post0,<3.0.0)",
     "packageurl-python (>=0.16.0,<0.17.0)",
@@ -38,6 +38,7 @@ dependencies = [
     "aioboto3 (>=15.2.0,<15.3.0)",
     "pyyaml (>=6.0.3,<7.0.0)",
     "aiohttp (>=3.14.1)",
+    "attrs (>=26.1.0)",
 ]
 
 [project.urls]
@@ -48,7 +49,8 @@ mobster = "mobster.main:main"
 regenerate_product_sboms = "mobster.regenerate.product:main"
 regenerate_component_sboms = "mobster.regenerate.component:main"
 process_product_sbom = "mobster.tekton.product:main"
-process_component_sboms = "mobster.tekton.component:main"
+process_component_sboms = "mobster.tekton.component_sbom:main"
+process_component_cbom = "mobster.tekton.component_cbom:main"
 
 [tool.ruff]
 line-length = 88

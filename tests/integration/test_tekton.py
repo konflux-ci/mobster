@@ -26,10 +26,10 @@ from mobster.cmd.upload.upload import (
     UploadConfig,
 )
 from mobster.image import Image
-from mobster.oci.artifact import SBOMFormat
 from mobster.oci.cosign import SignConfig, StaticSignConfig, VerifyConfig
 from mobster.oci.cosign.static import StaticKeyFetcher, StaticKeySigner
 from mobster.release import ReleaseId
+from mobster.sbom.detect import BOMFormat
 from mobster.tekton.artifact import (
     COMPONENT_ARTIFACT_NAME,
     PRODUCT_ARTIFACT_NAME,
@@ -40,17 +40,17 @@ from mobster.tekton.common import upload_sboms
 from mobster.tekton.s3 import S3Client
 from tests.cmd.generate.test_product import verify_product_sbom
 from tests.conftest import GenerateOciImageTestCase
-from tests.integration.conftest import AddProvenanceFunc
+from tests.integration.conftest import AttachBuildSBOMFunc
 from tests.integration.oci_client import ReferrersTagOCIClient
 
 TESTDATA_PATH = Path(__file__).parent.parent / "data"
 
 CreateImageFunc = Callable[
-    [GenerateOciImageTestCase, str, StaticKeySigner | None],
+    [GenerateOciImageTestCase, str, StaticKeySigner],
     Awaitable[Image],
 ]
 CreateIndexFunc = Callable[
-    [str, str, list[Image], StaticKeySigner | None],
+    [str, str, list[Image], StaticKeySigner],
     Awaitable[Image],
 ]
 
@@ -291,7 +291,7 @@ def get_sbom_from_test_case(case: GenerateOciImageTestCase, image_digest: str) -
 @pytest.fixture
 def create_image_with_build_sbom(
     oci_client: ReferrersTagOCIClient,
-    add_provenance_to_sbom: AddProvenanceFunc,
+    attach_build_sbom: AttachBuildSBOMFunc,
 ) -> CreateImageFunc:
     """
     Fixture factory that creates an image and attaches an SBOM sourced from
@@ -301,13 +301,11 @@ def create_image_with_build_sbom(
     async def _create(
         case: GenerateOciImageTestCase,
         repo: str,
-        cosign: StaticKeySigner | None = None,
+        cosign: StaticKeySigner,
     ) -> Image:
         image = await oci_client.create_image(repo, "latest")
         sbom = get_sbom_from_test_case(case, image.digest)
-        sbom_ref = await oci_client.attach_sbom(image, "spdx", sbom)
-        if cosign:
-            await add_provenance_to_sbom(cosign, sbom_ref, image)
+        await attach_build_sbom(cosign, image, sbom)
         return image
 
     return _create
@@ -316,7 +314,7 @@ def create_image_with_build_sbom(
 @pytest.fixture
 def create_index_with_build_sbom(
     oci_client: ReferrersTagOCIClient,
-    add_provenance_to_sbom: AddProvenanceFunc,
+    attach_build_sbom: AttachBuildSBOMFunc,
     tmp_path: Path,
 ) -> CreateIndexFunc:
     """
@@ -328,7 +326,7 @@ def create_index_with_build_sbom(
         repo_with_registry: str,
         repo: str,
         images: list[Image],
-        cosign: StaticKeySigner | None = None,
+        cosign: StaticKeySigner,
     ) -> Image:
         index = await oci_client.create_image_index(repo, "index", images)
 
@@ -346,9 +344,7 @@ def create_index_with_build_sbom(
             digest=index.digest,
         )
 
-        sbom_ref = await oci_client.attach_sbom(index, "spdx", sbom)
-        if cosign:
-            await add_provenance_to_sbom(cosign, sbom_ref, index)
+        await attach_build_sbom(cosign, index, sbom)
         return index
 
     return _create
@@ -356,18 +352,40 @@ def create_index_with_build_sbom(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ["generate_oci_image_case", "image_sbom_type"],
+    ["generate_oci_image_case", "image_sbom_type", "attach_build_sbom"],
+    # every image case with both legacy provenance versions
     [
-        (lf("test_case_spdx_with_hermeto_and_additional"), SBOMFormat.SPDX_2_3),
-        (lf("test_case_spdx_without_hermeto_without_additional"), SBOMFormat.SPDX_2_3),
-        (lf("test_case_spdx_multiple_syft"), SBOMFormat.SPDX_2_3),
-        (lf("test_case_cyclonedx_with_additional"), SBOMFormat.CDX_V1_6),
+        (*case, provenance)
+        for provenance in ("provenance-v0.2", "provenance-v1")
+        for case in [
+            (lf("test_case_spdx_with_hermeto_and_additional"), BOMFormat.SPDX_2_3),
+            (
+                lf("test_case_spdx_without_hermeto_without_additional"),
+                BOMFormat.SPDX_2_3,
+            ),
+            (lf("test_case_spdx_multiple_syft"), BOMFormat.SPDX_2_3),
+            (lf("test_case_cyclonedx_with_additional"), BOMFormat.CDX_V1_6),
+        ]
+    ]
+    # the attestation-only fallback needs one SPDX and one CycloneDX case
+    + [
+        (
+            lf("test_case_spdx_without_hermeto_without_additional"),
+            BOMFormat.SPDX_2_3,
+            "attestation-only",
+        ),
+        (
+            lf("test_case_cyclonedx_with_additional"),
+            BOMFormat.CDX_V1_6,
+            "attestation-only",
+        ),
     ],
+    indirect=["attach_build_sbom"],
 )
 async def test_process_component_sboms_happypath(
     test_id: str,
     generate_oci_image_case: GenerateOciImageTestCase,
-    image_sbom_type: SBOMFormat,
+    image_sbom_type: BOMFormat,
     s3_client: S3Client,
     s3_sbom_bucket: str,
     tpa_client: TPAClient,
@@ -377,10 +395,11 @@ async def test_process_component_sboms_happypath(
     augment_concurrency: int,
     upload_concurrency: int,
     attestation_concurrency: int,
-    cosign_sign_key: Path,
-    cosign_verify_key: Path,
+    cosign_sign_key: str,
+    cosign_verify_key: str,
     create_image_with_build_sbom: CreateImageFunc,
     create_index_with_build_sbom: CreateIndexFunc,
+    oci_client: ReferrersTagOCIClient,
 ) -> None:
     """
     Create an image and an index with build-time SBOMs, run the augmentation
@@ -398,7 +417,7 @@ async def test_process_component_sboms_happypath(
     registry = registry_url.removeprefix("http://")
     repo_with_registry = f"{registry}/{repo_name}"
     cosign_signer = StaticKeySigner(
-        SignConfig(StaticSignConfig(sign_key=cosign_sign_key))
+        SignConfig(static_sign_config=StaticSignConfig(sign_key=cosign_sign_key))
     )
     image = await create_image_with_build_sbom(
         generate_oci_image_case, repo_name, cosign_signer
@@ -406,6 +425,12 @@ async def test_process_component_sboms_happypath(
     index = await create_index_with_build_sbom(
         repo_with_registry, repo_name, [image], cosign_signer
     )
+
+    # Copy the index to all target repos referenced in the snapshot so that
+    # cosign can find the manifest by digest when attesting.
+    source_ref = f"{registry}/{repo_name}:index"
+    await oci_client.copy_image(source_ref, f"{registry}/test:latest")
+    await oci_client.copy_image(source_ref, f"{registry}/anothertest:1.0")
 
     snapshot: dict[str, Any] = {
         "components": [
@@ -500,7 +525,7 @@ async def test_process_component_sboms_happypath(
     # check for attested SBOMs
     for image_digest, expected_sbom_type in (
         (image.digest, image_sbom_type),
-        (index.digest, SBOMFormat.SPDX_2_3),
+        (index.digest, BOMFormat.SPDX_2_3),
     ):
         for release_image_repo in snapshot["components"][0]["repositories"]:
             repo_url = release_image_repo["url"]
@@ -519,6 +544,9 @@ async def test_process_component_sboms_happypath(
 @pytest.mark.asyncio
 @pytest.mark.slow
 @pytest.mark.fail_slow("10m")
+@pytest.mark.parametrize(
+    "attach_build_sbom", ["provenance-v0.2", "provenance-v1"], indirect=True
+)
 async def test_process_component_sboms_big_release(
     test_id: str,
     s3_client: S3Client,
@@ -531,9 +559,9 @@ async def test_process_component_sboms_big_release(
     augment_concurrency: int,
     upload_concurrency: int,
     attestation_concurrency: int,
-    cosign_sign_key: Path,
-    cosign_verify_key: Path,
-    add_provenance_to_sbom: AddProvenanceFunc,
+    cosign_sign_key: str,
+    cosign_verify_key: str,
+    attach_build_sbom: AttachBuildSBOMFunc,
     create_index_with_build_sbom: CreateIndexFunc,
 ) -> None:
     """
@@ -560,15 +588,19 @@ async def test_process_component_sboms_big_release(
             image.digest.removeprefix("sha256:"),
         )
 
-    sbom_ref = await oci_client.attach_sbom(image, "spdx", sbom.encode())
     cosign_signer = StaticKeySigner(
-        SignConfig(StaticSignConfig(sign_key=cosign_sign_key))
+        SignConfig(static_sign_config=StaticSignConfig(sign_key=cosign_sign_key))
     )
-    await add_provenance_to_sbom(cosign_signer, sbom_ref, image)
+    await attach_build_sbom(cosign_signer, image, sbom.encode())
 
     index = await create_index_with_build_sbom(
         repo_with_registry, repo_name, [image], cosign_signer
     )
+
+    # Copy the index to the target repo referenced in the snapshot so that
+    # cosign can find the manifest by digest when attesting.
+    source_ref = f"{registry}/{repo_name}:index"
+    await oci_client.copy_image(source_ref, f"{registry}/test:latest")
 
     # We assign a unique tag to each component, so that we upload different
     # SBOMs. TPA has trouble when uploading multiple identical large SBOMs

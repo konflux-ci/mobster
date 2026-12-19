@@ -5,21 +5,64 @@ import re
 from pathlib import Path
 from typing import Any
 
-from mobster.cmd import augment
+from mobster import get_mobster_version
+from mobster.cmd import attest, enrich
+from mobster.cmd.augment.cbom import AugmentCBOMCommand
+from mobster.cmd.augment.sbom import AugmentImageCommand
 from mobster.cmd.delete import delete_tpa
 from mobster.cmd.download import download_tpa
 from mobster.cmd.generate import (
     modelcar,
     oci_artifact,
+    oci_cbom,
     oci_image,
     oci_index,
     pko_package,
     product,
 )
 from mobster.cmd.upload import upload
-from mobster.image import PULLSPEC_PATTERN
+from mobster.image import ARTIFACT_PATTERN, PULLSPEC_PATTERN
 from mobster.release import ReleaseId
 from mobster.utils import normalize_arch
+
+
+def validated_digest(value: str) -> str:
+    """
+    Validation function for OCI digest.
+    """
+    if not re.match(r"^sha256:[0-9a-f]{64}$", value, re.IGNORECASE):
+        raise ValueError(
+            "The digest must start with 'sha256:' and contain 64 hexa symbols!"
+        )
+    return value.lower()
+
+
+def validated_pullspec(value: str) -> str:
+    """
+    Validation function for pullspec with tag
+    """
+    if not re.match(PULLSPEC_PATTERN, value):
+        raise ValueError(
+            "The pullspec must use the '<registry>/<repository>:<tag>' format."
+        )
+    return value
+
+
+def validate_cpes(value: str) -> list[str]:
+    """
+    Validate CPE format for CLI inputs.
+    """
+    pattern = r"^\s*[^,\s]+(\s*,\s*[^,\s]+)*\s*$"
+    cpes = value.split(",")
+
+    if len(cpes) == 0 or not re.match(pattern, value):
+        raise argparse.ArgumentError(
+            None,
+            "--cpes parameter should be a comma separated string of CPEs, "
+            "like A,B,C or just A",
+        )
+
+    return cpes
 
 
 def setup_arg_parser() -> argparse.ArgumentParser:
@@ -44,8 +87,13 @@ def setup_arg_parser() -> argparse.ArgumentParser:
     download_command_parser(subparsers)
     # Delete command
     delete_command_parser(subparsers)
+    # Enrich command
+    enrich_command_parser(subparsers)
 
     parser.add_argument("--verbose", action="store_true", help="Enable verbose output.")
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {get_mobster_version()}"
+    )
 
     return parser
 
@@ -78,25 +126,13 @@ def generate_command_parser(subparsers: Any) -> None:
     generate_modelcar_parser(generate_subparsers)
     generate_oci_artifact_parser(generate_subparsers)
     generate_pko_package_parser(generate_subparsers)
+    generate_oci_cbom_parser(generate_subparsers)
 
 
 def generate_oci_image_parser(subparsers: Any) -> None:
     """
     Generate the command parser for the oci image.
     """
-
-    def validated_digest(value: str) -> str:
-        assert re.match(r"^sha256:[0-9a-f]{64}$", value, re.IGNORECASE), (
-            "The digest must start with 'sha256:' and contain 64 hexa symbols!"
-        )
-        return value.lower()
-
-    def validated_pullspec(value: str) -> str:
-        assert re.match(PULLSPEC_PATTERN, value), (
-            "The pullspec must contain a tag! "
-            "Use the '<registry>/<repository>:<tag>' format."
-        )
-        return value
 
     oci_image_parser = subparsers.add_parser(
         "oci-image", help="Generate an SBOM document for OCI image"
@@ -117,11 +153,13 @@ def generate_oci_image_parser(subparsers: Any) -> None:
         type=validated_pullspec,
         help="Image pullspec for the OCI image in the format "
         "<registry>/<repository>:<tag>",
+        required=True,
     )
     oci_image_parser.add_argument(
         "--image-digest",
         type=validated_digest,
         help="Image digest for the OCI image in the format sha256:<digest>",
+        required=True,
     )
     oci_image_parser.add_argument(
         "--metadata-path",
@@ -153,9 +191,51 @@ def generate_oci_image_parser(subparsers: Any) -> None:
         default=None,
         help=(
             "Path to the build metadata from Capo. "
-            "Required for builder contextualization."
+            "Required for builder contextualization. "
+            "If --contextualize flag provided but "
+            "--build-metadata-path not provided, "
+            "only parent contextualization will be executed. "
+            "If source image is multistage the contextualization "
+            "will be very likely incomplete."
         ),
     )
+
+    def validated_additional_reference(value: str) -> str:
+        assert re.match(ARTIFACT_PATTERN, value), (
+            "Additional references must be in the format "
+            "<registry>/<repository>:<tag>@sha256:<digest>"
+        )
+        return value
+
+    oci_image_parser.add_argument(
+        "--parsed-dockerfile-path",
+        type=Path,
+        help="[Deprecated: use --metadata-path] Path to the parsed Dockerfile file",
+    )
+    oci_image_parser.add_argument(
+        "--base-image-digest-file",
+        type=Path,
+        help="[Deprecated: use --metadata-path] Path to the file containing references "
+        "to images in the Dockerfile and their digests. "
+        "Expected format: "
+        "`<registry>/<repository>:<tag> <registry>/<repository>:<tag>@sha256:<digest>`",
+    )
+    oci_image_parser.add_argument(
+        "--dockerfile-target",
+        type=str,
+        default=None,
+        help="[Deprecated: use --metadata-path] "
+        "The name of the build target from the Dockerfile",
+    )
+    oci_image_parser.add_argument(
+        "--additional-base-image",
+        type=validated_additional_reference,
+        action="append",
+        default=[],
+        help="Base (builder) image to add, can be specified multiple times. "
+        "Expects the format <registry>/<repository>:<tag>@sha256:<digest value>",
+    )
+
     oci_image_parser.set_defaults(func=oci_image.GenerateOciImageCommand)
 
 
@@ -332,6 +412,40 @@ def generate_oci_artifact_parser(subparsers: Any) -> None:
     oci_artifact_parser.set_defaults(func=oci_artifact.GenerateOciArtifactCommand)
 
 
+def generate_oci_cbom_parser(subparsers: Any) -> None:
+    """
+    Generate the command parser for OCI CBOM type.
+    """
+    oci_cbom_parser = subparsers.add_parser(
+        "oci-cbom",
+        help="Generate a CBOM document for OCI an image"
+        "by adding identification information",
+    )
+    oci_cbom_parser.add_argument(
+        "--image-pullspec",
+        type=validated_pullspec,
+        required=True,
+        help="Image pullspec for the OCI image in the format "
+        "<registry>/<repository>:<tag>",
+    )
+    oci_cbom_parser.add_argument(
+        "--image-digest",
+        type=validated_digest,
+        required=True,
+        help="Image digest for the OCI image in the format sha256:<digest>",
+    )
+    oci_cbom_parser.add_argument(
+        "--cbom-path",
+        type=Path,
+        required=True,
+        help="Path to the CBOM file",
+    )
+    oci_cbom_parser.add_argument(
+        "--arch", type=normalize_arch, default=None, help="Image architecture"
+    )
+    oci_cbom_parser.set_defaults(func=oci_cbom.GenerateOciCBOMCommand)
+
+
 def augment_command_parser(subparsers: Any) -> None:
     """
     A parser for augmenting SBOMs documents.
@@ -349,6 +463,7 @@ def augment_command_parser(subparsers: Any) -> None:
 
     augment_subparsers = augment_parser.add_subparsers(dest="type", required=True)
     generate_augment_oci_image_parser(augment_subparsers)
+    generate_augment_oci_cbom_parser(augment_subparsers)
 
 
 def generate_augment_oci_image_parser(subparsers: Any) -> None:
@@ -358,7 +473,7 @@ def generate_augment_oci_image_parser(subparsers: Any) -> None:
     augment_oci_image_parser = subparsers.add_parser(
         "oci-image",
         help="augment SBOM documents with additional information from a mapped"
-        "snapshot spec and save them to a directory",
+        " snapshot spec and save them to a directory",
     )
     augment_oci_image_parser.add_argument(
         "--snapshot",
@@ -374,7 +489,7 @@ def generate_augment_oci_image_parser(subparsers: Any) -> None:
     )
     augment_oci_image_parser.add_argument(
         "--verification-key",
-        type=Path,
+        type=str,
         help="path to public key used to verify the image provenance",
     )
     augment_oci_image_parser.add_argument(
@@ -388,20 +503,6 @@ def generate_augment_oci_image_parser(subparsers: Any) -> None:
         type=ReleaseId,
         help="UUID4 release_id to associate with the SBOM file",
     )
-
-    def validate_cpes(value: str) -> list[str]:
-        pattern = r"^\s*[^,\s]+(\s*,\s*[^,\s]+)*\s*$"
-        cpes = value.split(",")
-
-        if len(cpes) == 0 or not re.match(pattern, value):
-            raise argparse.ArgumentError(
-                None,
-                "--cpes parameter should be a comma separated string of CPEs, "
-                "like A,B,C or just A",
-            )
-
-        return cpes
-
     augment_oci_image_parser.add_argument(
         "--cpes",
         type=validate_cpes,
@@ -410,7 +511,56 @@ def generate_augment_oci_image_parser(subparsers: Any) -> None:
         default=[],
     )
 
-    augment_oci_image_parser.set_defaults(func=augment.AugmentImageCommand)
+    augment_oci_image_parser.set_defaults(func=AugmentImageCommand)
+
+
+def generate_augment_oci_cbom_parser(subparsers: Any) -> None:
+    """
+    A parser for augmenting CBOMs for OCI images.
+    """
+    augment_oci_cbom_parser = subparsers.add_parser(
+        "cbom",
+        help="augment CBOM documents with release-time information from a mapped"
+        " snapshot spec and save them to a directory",
+    )
+    augment_oci_cbom_parser.add_argument(
+        "--snapshot",
+        type=Path,
+        required=True,
+        help="path to the mapped snapshot spec file in JSON format",
+    )
+    augment_oci_cbom_parser.add_argument(
+        "--reference",
+        type=str,
+        help="OCI image reference in the format <repository>@<digest>. If "
+        "unspecified, SBOMs for all images in the snapshot will be augmented",
+    )
+    augment_oci_cbom_parser.add_argument(
+        "--verification-key",
+        type=str,
+        help="path to public key used to verify the image provenance",
+        required=True,
+    )
+    augment_oci_cbom_parser.add_argument(
+        "--concurrency",
+        type=parse_concurrency,
+        default=8,
+        help="concurrency limit for SBOM updates (non-zero integer)",
+    )
+    augment_oci_cbom_parser.add_argument(
+        "--release-id",
+        type=ReleaseId,
+        help="UUID4 release_id to associate with the SBOM file",
+    )
+    augment_oci_cbom_parser.add_argument(
+        "--cpes",
+        type=validate_cpes,
+        help="comma separated string of CPEs to add to the main image package "
+        "in the SBOM",
+        default=[],
+    )
+
+    augment_oci_cbom_parser.set_defaults(func=AugmentCBOMCommand)
 
 
 def upload_command_parser(subparsers: Any) -> None:
@@ -607,3 +757,107 @@ def delete_tpa_parser(subparsers: Any) -> None:
     source_group.add_argument("--uuid", type=Path, help="SBOM UUID to download")
 
     tpa_parser.set_defaults(func=delete_tpa.TPADeleteCommand)
+
+
+def enrich_command_parser(subparsers: Any) -> None:
+    """
+    A parser for enriching SBOMs.
+    """
+    enrich_parser = subparsers.add_parser(
+        "enrich", help="Enrich an SBOM document for given content type"
+    )
+
+    enrich_parser.add_argument(
+        "--output",
+        type=Path,
+        help="Path to the output file. If not provided, the output will be printed"
+        "to stdout.",
+    )
+
+    enrich_subparsers = enrich_parser.add_subparsers(dest="type", required=True)
+
+    enrich_aibom_parser(enrich_subparsers)
+
+
+def enrich_aibom_parser(subparsers: Any) -> None:
+    """
+    A parser for augmenting SBOMs for OCI images.
+    """
+
+    aibom_parser = subparsers.add_parser(
+        "ai-bom",
+        help="enrich an SBOM with AI information from a CycloneDX SBOM",
+    )
+    aibom_parser.add_argument(
+        "--sbom",
+        type=Path,
+        help="Path to the SBOM file to be enriched",
+        required=True,
+    )
+    aibom_parser.add_argument(
+        "--enrichment-file",
+        type=Path,
+        required=True,
+        help="path to the mapped json spec file in JSON format",
+    )
+    aibom_parser.set_defaults(func=enrich.EnrichCommand)
+
+
+def attest_command_parser(subparsers: Any) -> None:
+    """
+    A parser for attaching signed SBOM attestations to images.
+
+    The resulting command is a wrapper around ``cosign attest`` that
+    uploads an SBOM as a signed keyless attestation.
+    """
+
+    def validated_reference(value: str) -> str:
+        if not ARTIFACT_PATTERN.match(value):
+            raise argparse.ArgumentTypeError(
+                "The image reference must be digested, in the format "
+                "<registry>/<repository>@sha256:<digest>"
+            )
+        return value
+
+    attest_parser = subparsers.add_parser(
+        "attest",
+        help="Attach an SBOM to an image as a signed keyless attestation",
+    )
+    attest_parser.add_argument(
+        "--image-ref",
+        type=validated_reference,
+        required=True,
+        help="Digested reference of the image to attest, in the format "
+        "<registry>/<repository>@sha256:<digest>",
+    )
+    attest_parser.add_argument(
+        "--sbom-path",
+        type=Path,
+        required=True,
+        help="Path to the SBOM file to attach as an attestation",
+    )
+    attest_parser.add_argument(
+        "--rekor-url",
+        type=str,
+        required=True,
+        help="URL of the Rekor transparency log service",
+    )
+    attest_parser.add_argument(
+        "--fulcio-url",
+        type=str,
+        required=True,
+        help="URL of the Fulcio certificate authority service",
+    )
+    attest_parser.add_argument(
+        "--oidc-issuer-url",
+        type=str,
+        required=True,
+        help="URL of the OIDC issuer that issued the identity token",
+    )
+    attest_parser.add_argument(
+        "--oidc-token-path",
+        type=Path,
+        required=True,
+        help="Path to the file containing the OIDC identity token",
+    )
+    attest_parser.set_defaults(func=attest.AttestCommand)

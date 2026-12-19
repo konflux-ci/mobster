@@ -17,8 +17,8 @@ from spdx_tools.spdx.model.relationship import Relationship, RelationshipType
 from spdx_tools.spdx.model.spdx_no_assertion import SpdxNoAssertion
 
 from mobster.cmd.generate.oci_image.contextual_sbom.constants import MatchBy
-from mobster.cmd.generate.oci_image.contextual_sbom.contextualize import (
-    map_parent_to_component_and_modify_component,
+from mobster.cmd.generate.oci_image.contextual_sbom.item_collection import (
+    ContentItem,
 )
 from mobster.cmd.generate.oci_image.contextual_sbom.logging import (
     MatchingStatistics,
@@ -29,6 +29,9 @@ from mobster.cmd.generate.oci_image.contextual_sbom.match_utils import (
     generated_by_hermeto,
     package_matched,
     validate_and_compare_purls,
+)
+from mobster.cmd.generate.oci_image.contextual_sbom.parent import (
+    map_parent_to_component_and_update_component,
 )
 from tests.cmd.generate.oci_image.contextual_sbom.conftest import (
     create_package_match_info,
@@ -105,7 +108,7 @@ def test_component_package_index_all_identifiers(
 
     stats = MatchingStatistics()
     index = ComponentRelationshipResolver(
-        [(pkg, rel)],
+        [ContentItem(pkg, rel)],
         parent_doc,
         component_doc,
         stats,
@@ -129,18 +132,84 @@ def test_component_package_index_all_identifiers(
     candidates = index.find_candidates(parent_pkg)
     assert len(candidates) == (1 if should_index else 0)
     if should_index:
-        assert candidates[0] == (pkg, rel)
+        assert candidates[0] == ContentItem(pkg, rel)
 
-    # Verify that packages without unique IDs are recorded in stats
-    if not should_index:
-        # Component package without unique ID should be recorded during build_indexes
-        assert pkg.spdx_id in stats.component.packages_without_unique_id
-        # Parent package without unique ID should be recorded during find_candidates
-        assert parent_pkg.spdx_id in stats.parent.packages_without_unique_id
+    # Verify the package is classified consistently in both SBOMs.
+    category = {
+        "none": "packages_anonymous",
+        "purl_no_version": "packages_with_rejected_id",
+        "purl_invalid": "packages_with_rejected_id",
+    }.get(identifier_type, "packages_with_accepted_id")
+    for package_stats, package_id in (
+        (stats.component, pkg.spdx_id),
+        (stats.parent, parent_pkg.spdx_id),
+    ):
+        for stats_category in (
+            "packages_anonymous",
+            "packages_with_rejected_id",
+            "packages_with_accepted_id",
+        ):
+            expected = {package_id} if stats_category == category else set()
+            assert getattr(package_stats, stats_category) == expected
+
+
+@pytest.mark.parametrize(
+    "accepted_identifier",
+    ["checksum", "verification_code"],
+    ids=["checksum", "verification-code"],
+)
+def test_accepted_identifier_overrides_rejected_purl(accepted_identifier: str) -> None:
+    """An accepted identifier takes precedence over a rejected PURL."""
+    weak_purl = ExternalPackageRef(
+        ExternalPackageRefCategory.PACKAGE_MANAGER, "purl", "pkg:npm/package"
+    )
+    if accepted_identifier == "checksum":
+        component_identifier: dict[str, Any] = {
+            "checksums": [Checksum(ChecksumAlgorithm.SHA256, "component-checksum")]
+        }
+        parent_identifier: dict[str, Any] = {
+            "checksums": [Checksum(ChecksumAlgorithm.SHA256, "parent-checksum")]
+        }
     else:
-        # Packages with unique IDs should NOT be recorded
-        assert pkg.spdx_id not in stats.component.packages_without_unique_id
-        assert parent_pkg.spdx_id not in stats.parent.packages_without_unique_id
+        component_identifier = {
+            "verification_code": PackageVerificationCode(value="component-vc")
+        }
+        parent_identifier = {
+            "verification_code": PackageVerificationCode(value="parent-vc")
+        }
+
+    component_pkg = Package(
+        "SPDXRef-component",
+        "component",
+        SpdxNoAssertion(),
+        external_references=[weak_purl],
+        **component_identifier,
+    )
+    parent_pkg = Package(
+        "SPDXRef-parent",
+        "parent",
+        SpdxNoAssertion(),
+        external_references=[weak_purl],
+        **parent_identifier,
+    )
+    rel = Relationship("SPDXRef-root", RelationshipType.CONTAINS, component_pkg.spdx_id)
+    stats = MatchingStatistics()
+    stats.component.all_packages = {component_pkg.spdx_id}
+    stats.parent.all_packages = {parent_pkg.spdx_id}
+
+    index = ComponentRelationshipResolver(
+        [ContentItem(component_pkg, rel)],
+        MagicMock(spec=Document),
+        MagicMock(spec=Document),
+        stats,
+    )
+    assert index.find_candidates(parent_pkg) == []
+    assert stats.component.packages_with_rejected_id == set()
+    assert stats.parent.packages_with_rejected_id == set()
+    assert stats.component.packages_with_accepted_id == {component_pkg.spdx_id}
+    assert stats.parent.packages_with_accepted_id == {parent_pkg.spdx_id}
+    assert stats.component.unmatched_accepted == {component_pkg.spdx_id}
+    assert stats.parent.unmatched_accepted == {parent_pkg.spdx_id}
 
 
 @pytest.mark.asyncio
@@ -204,8 +273,8 @@ async def test_skip_already_matched_component_package(
         match_by=MatchBy.CHECKSUM,
         identifier_value="test",
     )
-    await map_parent_to_component_and_modify_component(
-        parent_sbom_doc, component_sbom_doc, parent_spdx_id, []
+    await map_parent_to_component_and_update_component(
+        parent_sbom_doc, component_sbom_doc, parent_spdx_id
     )
 
     assert mock_package_matched.call_count == 1, (

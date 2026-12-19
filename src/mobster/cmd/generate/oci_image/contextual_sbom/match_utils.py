@@ -18,14 +18,33 @@ from mobster.cmd.generate.oci_image.contextual_sbom.constants import (
     PackageMatchInfo,
     PackageProducer,
 )
+from mobster.cmd.generate.oci_image.contextual_sbom.item_collection import (
+    ContentItem,
+    ImageItem,
+)
 from mobster.cmd.generate.oci_image.contextual_sbom.logging import MatchingStatistics
 from mobster.cmd.generate.oci_image.spdx_utils import (
     get_annotations_by_spdx_id,
-    get_normalized_purl,
 )
-from mobster.sbom.spdx import get_package_purl
+from mobster.sbom.spdx import SPDXId, get_normalized_purl, get_package_purl
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _parse_accepted_purl(purl: str | None, package_side: str) -> PackageURL | None:
+    """Parse a PURL and return it only when it has type, name, and version."""
+    if not purl:
+        return None
+
+    try:
+        accepted_purl = PackageURL.from_string(purl)
+    except ValueError:
+        LOGGER.warning("Could not parse %s SBOM package URL %s", package_side, purl)
+        return None
+
+    if not accepted_purl.type or not accepted_purl.name or not accepted_purl.version:
+        return None
+    return accepted_purl
 
 
 # pylint: disable=too-many-instance-attributes
@@ -45,7 +64,7 @@ class ComponentRelationshipResolver:
 
     def __init__(
         self,
-        component_packages: list[tuple[Package, Relationship]],
+        component_packages: list[ContentItem],
         parent_sbom_doc: Document,
         component_sbom_doc: Document,
         stats: MatchingStatistics,
@@ -54,20 +73,18 @@ class ComponentRelationshipResolver:
         Initialize and build all indexes.
 
         Args:
-            component_packages: List of (component Package, component
-                Relationship) tuples to index
+            component_packages: Content items to index.
             parent_sbom_doc: Parent SBOM document
             component_sbom_doc: Component SBOM document
-            stats: Statistics tracker for recording packages without
-                unique IDs
+            stats: Statistics tracker for recording package UID classifications
         """
-        self.checksum_index: dict[str, list[tuple[Package, Relationship]]] = {}
-        self.verification_code_index: dict[str, list[tuple[Package, Relationship]]] = {}
-        self.purl_index: dict[str, list[tuple[Package, Relationship]]] = {}
+        self.checksum_index: dict[str, list[ContentItem]] = {}
+        self.verification_code_index: dict[str, list[ContentItem]] = {}
+        self.purl_index: dict[str, list[ContentItem]] = {}
         self.component_packages = component_packages
         self.parent_sbom_doc = parent_sbom_doc
         self.component_sbom_doc = component_sbom_doc
-        self.matched_packages: set[str] = set()
+        self.matched_packages: set[SPDXId] = set()
         self.stats = stats
 
         self._build_indexes()
@@ -78,39 +95,35 @@ class ComponentRelationshipResolver:
         of multiple packages under same unique id in component SBOM
         (multiple packages with same identifier).
 
-        Also records component packages without any unique identifier.
+        Also records each component package's UID classification.
         """
-        for pkg, rel in self.component_packages:
-            has_unique_id = False
+        for item in self.component_packages:
+            pkg = item.package
+            has_accepted_id = False
 
             if pkg.checksums:
                 checksum_key = self._create_checksum_key(pkg.checksums)
-                self.checksum_index.setdefault(checksum_key, []).append((pkg, rel))
-                has_unique_id = True
+                self.checksum_index.setdefault(checksum_key, []).append(item)
+                has_accepted_id = True
 
             if pkg.verification_code and pkg.verification_code.value:
                 vc_key = pkg.verification_code.value
-                self.verification_code_index.setdefault(vc_key, []).append((pkg, rel))
-                has_unique_id = True
+                self.verification_code_index.setdefault(vc_key, []).append(item)
+                has_accepted_id = True
 
             purl = get_package_purl(pkg)
-            # Packages with missing or malformed purl, or
-            # purl without version are not indexed
-            if purl:
-                try:
-                    purl_obj = PackageURL.from_string(purl)
-                    if purl_obj.version:
-                        purl_key = self._create_purl_key(purl_obj)
-                        self.purl_index.setdefault(purl_key, []).append((pkg, rel))
-                        has_unique_id = True
-                except ValueError:
-                    LOGGER.warning(
-                        "Could not parse component's SBOM package URL %s", purl
-                    )
+            accepted_purl = _parse_accepted_purl(purl, "component's")
+            if accepted_purl:
+                purl_key = self._create_purl_key(accepted_purl)
+                self.purl_index.setdefault(purl_key, []).append(item)
+                has_accepted_id = True
 
-            # Record component packages without any unique identifier
-            if not has_unique_id:
-                self.stats.record_component_package_without_unique_id(pkg.spdx_id)
+            if has_accepted_id:
+                self.stats.record_component_package_with_accepted_id(pkg.spdx_id)
+            elif purl:
+                self.stats.record_component_package_with_rejected_id(pkg.spdx_id)
+            else:
+                self.stats.record_component_package_anonymous(pkg.spdx_id)
 
     @staticmethod
     def _create_checksum_key(checksums: list[Checksum]) -> str:
@@ -123,67 +136,63 @@ class ComponentRelationshipResolver:
         """Create unique key from PURL object."""
         return f"{purl.type}/{purl.namespace or ''}/{purl.name}@{purl.version}"
 
-    def find_candidates(
-        self, parent_package: Package
-    ) -> list[tuple[Package, Relationship]]:
+    def find_candidates(self, parent_package: Package) -> list[ContentItem]:
         """
         Find candidate component packages that may match the given parent package
         using prioritized identifier-based lookup strategy.
 
         Priority: checksums -> verification_code -> purl
 
-        Also records parent packages without any unique identifier.
-
         Args:
             parent_package: Parent package to find matching candidates for
                 in the indexed component SBOM
 
         Returns:
-            List of candidate (Package, Relationship) tuples
+            Candidate content items.
         """
+        has_accepted_id = bool(parent_package.checksums)
         if parent_package.checksums:
             checksum_key = self._create_checksum_key(parent_package.checksums)
             if checksum_key in self.checksum_index:
+                self.stats.record_parent_package_with_accepted_id(
+                    parent_package.spdx_id
+                )
                 return self.checksum_index[checksum_key]
 
         if parent_package.verification_code and parent_package.verification_code.value:
+            has_accepted_id = True
             vc_key = parent_package.verification_code.value
             if vc_key in self.verification_code_index:
+                self.stats.record_parent_package_with_accepted_id(
+                    parent_package.spdx_id
+                )
                 return self.verification_code_index[vc_key]
 
         purl = get_package_purl(parent_package)
-        has_valid_purl = False
-        # Parent packages with absent checksum, pkg verification code,
-        # missing or malformed purl, or purl without version are not
-        # eligible for matching against component packages.
-        # The resolver cannot match such parent packages with component packages.
-        if purl:
-            try:
-                purl_obj = PackageURL.from_string(purl)
-                if purl_obj.version:
-                    has_valid_purl = True
-                    purl_key = self._create_purl_key(purl_obj)
-                    if purl_key in self.purl_index:
-                        return self.purl_index[purl_key]
-            except ValueError:
-                LOGGER.warning("Could not parse parent's SBOM package URL %s", purl)
+        accepted_purl = _parse_accepted_purl(purl, "parent's")
+        if accepted_purl:
+            has_accepted_id = True
+            purl_key = self._create_purl_key(accepted_purl)
+            if purl_key in self.purl_index:
+                self.stats.record_parent_package_with_accepted_id(
+                    parent_package.spdx_id
+                )
+                return self.purl_index[purl_key]
 
-        # Record parent packages without any unique identifier
-        # (no checksums, no verification_code, and no valid purl with version)
-        if (
-            not parent_package.checksums
-            and not parent_package.verification_code
-            and not has_valid_purl
-        ):
-            self.stats.record_parent_package_without_unique_id(parent_package.spdx_id)
+        if has_accepted_id:
+            self.stats.record_parent_package_with_accepted_id(parent_package.spdx_id)
+        elif purl:
+            self.stats.record_parent_package_with_rejected_id(parent_package.spdx_id)
+        else:
+            self.stats.record_parent_package_anonymous(parent_package.spdx_id)
 
         return []
 
-    def mark_as_matched(self, spdx_id: str) -> None:
+    def mark_as_matched(self, spdx_id: SPDXId) -> None:
         """Mark component package as matched."""
         self.matched_packages.add(spdx_id)
 
-    def is_matched(self, spdx_id: str) -> bool:
+    def is_matched(self, spdx_id: SPDXId) -> bool:
         """Check if component package was already matched."""
         return spdx_id in self.matched_packages
 
@@ -214,7 +223,9 @@ class ComponentRelationshipResolver:
 
         self.stats.record_parent_package_match(parent_package.spdx_id)
 
-        for component_package, component_relationship in candidates:
+        for item in candidates:
+            component_package = item.package
+            component_relationship = item.relationship
             # Skip if already matched (avoid matching duplicates multiple times)
             if self.is_matched(component_package.spdx_id):
                 continue
@@ -231,9 +242,9 @@ class ComponentRelationshipResolver:
 
     def resolve_component_relationships(
         self,
-        parent_packages: list[tuple[Package, Relationship]],
-        parent_spdx_id_from_component: str,
-        parent_root_packages: list[str],
+        parent_packages: list[ContentItem],
+        parent_spdx_id_from_component: SPDXId,
+        parent_root_packages: list[SPDXId],
     ) -> None:
         """
         Resolve and modify component relationships based on parent package matches.
@@ -243,7 +254,9 @@ class ComponentRelationshipResolver:
         2. Modify the component relationship to point to parent or grandparent
         3. Mark the component package as matched
         """
-        for parent_package, parent_relationship in parent_packages:
+        for item in parent_packages:
+            parent_package = item.package
+            parent_relationship = item.relationship
             for component_package, component_relationship, match_info in self.get_match(
                 parent_package
             ):
@@ -258,45 +271,78 @@ class ComponentRelationshipResolver:
                     # Record component package matched against parent
                     self.stats.record_component_package_match(match_info)
 
-    def supply_ancestors(
+    def supply_image_packages(
         self,
-        descendant_of_items_from_used_parent: list[
-            tuple[Package, Relationship, Annotation]
-        ],
+        image_packages: list[ImageItem],
     ) -> None:
         """
-        Supply all DESCENDANT_OF relationships (and related packages and annotations)
+        Supply all image packages, their annotations and relationships
         from parent SBOM to component SBOM.
 
-        This method adds ancestor packages (grandparents of the component) to the
-        component SBOM. It modifies annotation comments from "is_base_image" to
-        "is_ancestor_image" to ensure proper functioning when this component is used
-        as a base image for another component.
+        This method supplies grandparent, ancestor, builder, additional, and
+        intermediate image packages from the parent SBOM to the component SBOM.
+
+        Each `ImageItem` contains one image package, one relationship, and all
+        matching annotations for that package. An image package may occur in multiple
+        items when it participates in distinct relationships, for example:
+
+        - the same image package is both a parent and a builder in one image
+        - the same builder image is used for the parent and for an ancestor
+        - the same builder image is already present in the component and is also
+          inherited from the parent (this relies on the same image PURL producing
+          the same deterministic SPDX ID in Mobster)
+        - the same image is a builder and an additional image in separate images
+          (component/ancestor(s) or between multiple ancestors) - the builder base
+          and an additional image reference resolve to the same image
+
+        If a package is already present, it is not added again. Missing distinct
+        relationships and annotations are still added to the component SBOM. An
+        identical relationship triplet is not added again.
 
         Note: This method expects that component package relationships already point
         to the correct parent/grandparent packages (modified by
-        resolve_component_relationships).
+        ComponentRelationshipResolver.resolve_component_relationships).
 
         Args:
-            descendant_of_items_from_used_parent: All DESCENDANT_OF relationships,
-                associated packages and their annotations from parent SBOM
+            image_packages: Image items to be supplied to the component SBOM.
         """
-        for pkg, rel, annot in descendant_of_items_from_used_parent:
-            self.component_sbom_doc.relationships.append(rel)
-            self.component_sbom_doc.packages.append(pkg)
-            if annot:
-                if annot.annotation_comment:
-                    annot.annotation_comment = annot.annotation_comment.replace(
-                        "is_base_image", "is_ancestor_image"
-                    )
-                self.component_sbom_doc.annotations.append(annot)
+        package_spdx_ids = {
+            package.spdx_id for package in self.component_sbom_doc.packages
+        }
+        relationship_keys = {
+            (
+                relationship.spdx_element_id,
+                relationship.relationship_type,
+                relationship.related_spdx_element_id,
+            )
+            for relationship in self.component_sbom_doc.relationships
+        }
+
+        for item in image_packages:
+            relationship = item.relationship
+            relationship_key = (
+                relationship.spdx_element_id,
+                relationship.relationship_type,
+                relationship.related_spdx_element_id,
+            )
+            if relationship_key not in relationship_keys:
+                self.component_sbom_doc.relationships.append(relationship)
+                relationship_keys.add(relationship_key)
+
+            if item.package.spdx_id not in package_spdx_ids:
+                self.component_sbom_doc.packages.append(item.package)
+                package_spdx_ids.add(item.package.spdx_id)
+
+            for annotation in item.annotations:
+                if annotation not in self.component_sbom_doc.annotations:
+                    self.component_sbom_doc.annotations.append(annotation)
 
     @staticmethod
     def _modify_relationship_in_component(
         component_relationship: Relationship,
         parent_relationship: Relationship,
-        parent_spdx_id_from_component: str,
-        parent_root_packages: list[str],
+        parent_spdx_id_from_component: SPDXId,
+        parent_root_packages: list[SPDXId],
     ) -> None:
         """
         Function modifies relationship in component SBOM.
